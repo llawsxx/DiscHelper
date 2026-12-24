@@ -144,7 +144,7 @@ namespace DiscHelper
             "/LOG {LogPath} /SETTINGS {SettingsPath} /NOSAVESETTINGS /PORTABLE";
 
         private static readonly Regex TemplateToken = new Regex(
-            "\"\\{(?<name>SourceFolder|Drive|DiscName|Verify|Eject|LogPath|SettingsPath)\\}\"|\\{(?<name>SourceFolder|Drive|DiscName|Verify|Eject|LogPath|SettingsPath)\\}",
+            "\\{(?<name>SourceFolder|Drive|DiscName|Verify|Eject|LogPath|SettingsPath)\\}",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -189,13 +189,16 @@ namespace DiscHelper
                 { "Verify", options.Verify ? "YES" : "NO" }, { "Eject", options.Eject ? "YES" : "NO" },
                 { "LogPath", Path.GetFullPath(logPath) }, { "SettingsPath", Path.GetFullPath(settingsPath) }
             };
-            // Replace in one pass so braces in a filename remain literal.
-            return TemplateToken.Replace(template.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' '), match =>
+            string[] templateArguments = ParseArguments(template.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' '));
+            var arguments = new StringBuilder();
+            foreach (string templateArgument in templateArguments)
             {
-                var argument = new StringBuilder();
-                PasteArguments.AppendArgument(argument, values[match.Groups["name"].Value]);
-                return argument.ToString();
-            });
+                // Expand each argument once so braces in replacement values remain literal.
+                string expanded = TemplateToken.Replace(templateArgument, match => values[match.Groups["name"].Value]);
+                // Quote the complete argument after combining variables with literal text.
+                PasteArguments.AppendArgument(arguments, expanded);
+            }
+            return arguments.ToString();
         }
 
         private static string ResolveDrive(string selectedDrive, bool allowMissingDrive)

@@ -35,6 +35,7 @@ internal static class ImgBurnHelperChecks
         {
             CheckArguments();
             CheckCommandTemplates();
+            CheckComposedTemplateArguments();
             CheckDateSuffix();
             CheckResults();
             CheckQueue().GetAwaiter().GetResult();
@@ -102,6 +103,50 @@ internal static class ImgBurnHelperChecks
         Assert(command.LogPath == Path.Combine(command.WorkingDirectory, "custom.log"), "Custom relative log path is resolved against the task directory");
         options.ArgumentTemplate = "";
         ExpectError(() => runner.PrepareCommand(job, options), "An empty edit does not silently restore hidden default arguments");
+    }
+
+    private static void CheckComposedTemplateArguments()
+    {
+        var job = new ImgBurnJob("Disc with spaces {Verify}", Path.GetFullPath("folder with spaces"), new DateTime(2026, 12, 24, 16, 37, 15));
+        var options = new ImgBurnOptions { Drive = "D:", Verify = true, Eject = false };
+        string source = Path.GetFullPath(job.SourceFolder) + "\\";
+        Action<string, string[], string> check = (template, expected, message) =>
+        {
+            options.ArgumentTemplate = template;
+            string arguments = ImgBurnProcessRunner.BuildArguments(job, options, "test.log", "test.ini", allowMissingDrive: true);
+            Assert(ImgBurnProcessRunner.ParseArguments(arguments).SequenceEqual(expected), message);
+        };
+        check("/VOLUMELABEL \"{DiscName}_backup\"", new[] { "/VOLUMELABEL", job.Name + "_backup" },
+            "A quoted name with a suffix remains one argument when its value contains spaces");
+        check("/VOLUMELABEL {DiscName}_backup", new[] { "/VOLUMELABEL", job.Name + "_backup" },
+            "An unquoted placeholder with a suffix is quoted as one complete argument");
+        check("/VOLUMELABEL \"copy_{DiscName}_{Verify}_{Eject}\"", new[] { "/VOLUMELABEL", "copy_" + job.Name + "_YES_NO" },
+            "Multiple variables in an argument expand once and preserve braces inside inserted values");
+        check("/VOLUMELABEL \"{DiscName}_{DiscName}\"", new[] { "/VOLUMELABEL", job.Name + "_" + job.Name },
+            "Repeated variables preserve the complete name each time");
+        check("/VOLUMELABEL \"{discname}_{Unknown}\"", new[] { "/VOLUMELABEL", job.Name + "_{Unknown}" },
+            "Variable names remain case insensitive and unknown variables remain literal");
+        check("/SRC \"{SourceFolder}sub folder\" /LOG \"{SourceFolder}logs\\{DiscName}.log\"",
+            new[] { "/SRC", source + "sub folder", "/LOG", source + "logs\\" + job.Name + ".log" },
+            "Path variables can be combined with literal folders and other variables");
+        check("/SRC \"{SourceFolder}\" /LOG \"{LogPath}\" /SETTINGS \"{SettingsPath}\"",
+            new[] { "/SRC", source, "/LOG", Path.GetFullPath("test.log"), "/SETTINGS", Path.GetFullPath("test.ini") },
+            "Whole path variables retain their trailing backslashes");
+        check("/FILESYSTEM \"ISO9660 + UDF\" /COMMENT \"literal \\\"quote\\\"\" /EMPTY \"\" /ROOT \"C:\\folder with spaces\\\\\"",
+            new[] { "/FILESYSTEM", "ISO9660 + UDF", "/COMMENT", "literal \"quote\"", "/EMPTY", "", "/ROOT", "C:\\folder with spaces\\" },
+            "Literal arguments retain spaces, embedded quotes, empty values and trailing backslashes");
+        check("/SRC \"{SourceFolder}\"\r\n/DEST {Drive}\n/VERIFY {Verify}", new[] { "/SRC", source, "/DEST", "D:", "/VERIFY", "YES" },
+            "Multiline templates preserve argument boundaries");
+        options.Drive = null;
+        check("/DEST \"{Drive}\" /VOLUMELABEL \"{DiscName}_backup\"", new[] { "/DEST", "{Drive}", "/VOLUMELABEL", job.Name + "_backup" },
+            "Composed labels still expand when previewing without a drive");
+        options.AppendTimestamp = true;
+        check("/VOLUMELABEL \"{DiscName}_backup\"", new[] { "/VOLUMELABEL", job.Name + "_20261224_163715_backup" },
+            "The date suffix combines correctly with a custom literal suffix");
+        var quotedJob = new ImgBurnJob("Disc \"quoted\" {Verify}", job.SourceFolder);
+        options.ArgumentTemplate = "/VOLUMELABEL \"{DiscName}_backup\"";
+        Assert(ImgBurnProcessRunner.ParseArguments(ImgBurnProcessRunner.BuildArguments(quotedJob, options, "test.log", "test.ini", allowMissingDrive: true))[1]
+            == quotedJob.GetDiscName(true) + "_backup", "Embedded quotes in replacement values survive command-line escaping");
     }
 
     private static void CheckDateSuffix()
@@ -208,12 +253,15 @@ internal static class ImgBurnHelperChecks
         result = await runner.RunAsync(job, options);
         Assert(result.Succeeded && result.LogPath != firstLog, "Each attempt receives a new log so previous success cannot be reused");
         options.Verify = true;
-        options.ArgumentTemplate = ImgBurnProcessRunner.DefaultArgumentTemplate.Replace("/VERIFY {Verify}", "/VERIFY NO") + " /SPEED 4x";
+        options.ArgumentTemplate = ImgBurnProcessRunner.DefaultArgumentTemplate.Replace("/VERIFY {Verify}", "/VERIFY NO")
+            .Replace("/VOLUMELABEL {DiscName}", "/VOLUMELABEL \"{DiscName}_backup\"") + " /SPEED 4x";
         ImgBurnCommand prepared = runner.PrepareCommand(job, options);
         options.PreparedCommand = prepared;
         result = await runner.RunAsync(job, options);
         string[] received = File.ReadAllLines(Path.Combine(prepared.WorkingDirectory, "received-args.txt"));
         Assert(result.Succeeded && !prepared.Verify, "Runner honors a manual VERIFY NO override despite a checked verification option");
+        Assert(received[Array.IndexOf(received, "/VOLUMELABEL") + 1] == "Disc with spaces_backup",
+            "A composed label reaches the child process as one complete argument");
         Assert(received.SequenceEqual(ImgBurnProcessRunner.ParseArguments(prepared.Arguments)) && job.ExecutedCommand == prepared.CommandLine,
             "The displayed prepared command exactly matches the child process arguments");
         Assert(File.ReadAllText(Path.Combine(prepared.WorkingDirectory, "Command.txt")) == prepared.CommandLine,

@@ -132,6 +132,8 @@ Z:\
 
 窗口中的“命令参数模板”可以直接修改整段参数，例如添加 `/SPEED 4x`，或更改文件系统。支持以下变量，变量值会自动处理路径中的空格和引号。
 
+可以在同一参数内拼接变量和文本，例如 `/VOLUMELABEL "{DiscName}_backup"`。当光盘名称为 `Disc with spaces` 时，最终生成 `/VOLUMELABEL "Disc with spaces_backup"`。程序会在替换变量后统一处理整个参数的引号，变量值中的花括号文本保持原样。
+
 | 变量 | 内容 |
 | --- | --- |
 | `{SourceFolder}` | 当前光盘的来源目录 |
