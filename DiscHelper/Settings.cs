@@ -28,6 +28,13 @@ namespace DiscHelper
         public long ReadBuffer = 1024 * 1024;
         public string ParArgument = "/sn32768";
         public string VirtualDiskDataPath = "data";
+        public string ImgBurnExePath = "";
+        public string ImgBurnDrive = "";
+        public string ImgBurnArgumentTemplate;
+        public bool ImgBurnAutoStart = true;
+        public bool ImgBurnEject = true;
+        public bool ImgBurnVerify = true;
+        public bool ImgBurnAppendTimestamp = false;
         public List<PersistedFileItem> SavedFiles = new List<PersistedFileItem>();
         public List<PersistedDiscItem> SavedDiscs = new List<PersistedDiscItem>();
         public int SavedSelectedDiscIndex = -1;
@@ -64,6 +71,13 @@ namespace DiscHelper
                 ReadBuffer = ReadBuffer,
                 ParArgument = ParArgument,
                 VirtualDiskDataPath = VirtualDiskDataPath,
+                ImgBurnExePath = ImgBurnExePath,
+                ImgBurnDrive = ImgBurnDrive,
+                ImgBurnArgumentTemplate = ImgBurnArgumentTemplate,
+                ImgBurnAutoStart = ImgBurnAutoStart,
+                ImgBurnEject = ImgBurnEject,
+                ImgBurnVerify = ImgBurnVerify,
+                ImgBurnAppendTimestamp = ImgBurnAppendTimestamp,
                 SavedSelectedDiscIndex = SavedSelectedDiscIndex
             };
 
@@ -221,6 +235,13 @@ namespace DiscHelper
         public long ReadBuffer;
         public string ParArgument;
         public string VirtualDiskDataPath;
+        public string ImgBurnExePath = "";
+        public string ImgBurnDrive = "";
+        public string ImgBurnArgumentTemplate;
+        public bool ImgBurnAutoStart = true;
+        public bool ImgBurnEject = true;
+        public bool ImgBurnVerify = true;
+        public bool ImgBurnAppendTimestamp = false;
         public List<PersistedFileItem> SavedFiles = new List<PersistedFileItem>();
         public List<PersistedDiscItem> SavedDiscs = new List<PersistedDiscItem>();
         public int SavedSelectedDiscIndex = -1;
@@ -251,6 +272,11 @@ namespace DiscHelper
                 ReadBuffer == other.ReadBuffer &&
                 string.Equals(ParArgument, other.ParArgument, StringComparison.Ordinal) &&
                 string.Equals(VirtualDiskDataPath, other.VirtualDiskDataPath, StringComparison.Ordinal) &&
+                string.Equals(ImgBurnExePath, other.ImgBurnExePath, StringComparison.Ordinal) &&
+                string.Equals(ImgBurnDrive, other.ImgBurnDrive, StringComparison.Ordinal) &&
+                string.Equals(ImgBurnArgumentTemplate, other.ImgBurnArgumentTemplate, StringComparison.Ordinal) &&
+                ImgBurnAppendTimestamp == other.ImgBurnAppendTimestamp &&
+                ImgBurnAutoStart == other.ImgBurnAutoStart && ImgBurnEject == other.ImgBurnEject && ImgBurnVerify == other.ImgBurnVerify &&
                 SavedSelectedDiscIndex == other.SavedSelectedDiscIndex &&
                 FileItemsEqual(SavedFiles, other.SavedFiles) &&
                 DiscItemsEqual(SavedDiscs, other.SavedDiscs) &&
@@ -347,6 +373,13 @@ namespace DiscHelper
                 ReadBuffer = ReadBuffer,
                 ParArgument = ParArgument,
                 VirtualDiskDataPath = VirtualDiskDataPath,
+                ImgBurnExePath = ImgBurnExePath,
+                ImgBurnDrive = ImgBurnDrive,
+                ImgBurnArgumentTemplate = ImgBurnArgumentTemplate,
+                ImgBurnAutoStart = ImgBurnAutoStart,
+                ImgBurnEject = ImgBurnEject,
+                ImgBurnVerify = ImgBurnVerify,
+                ImgBurnAppendTimestamp = ImgBurnAppendTimestamp,
                 SavedSelectedDiscIndex = SavedSelectedDiscIndex,
                 SavedFiles = (SavedFiles ?? new List<PersistedFileItem>()).Select(Settings.CloneFileItem).ToList(),
                 SavedDiscs = (SavedDiscs ?? new List<PersistedDiscItem>()).Select(Settings.CloneDiscItem).ToList(),

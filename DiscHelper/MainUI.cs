@@ -2523,6 +2523,38 @@ namespace DiscHelper
             }
         }
 
+        private void BtnImgBurn_Click(object sender, EventArgs e)
+        {
+            OpenImgBurnHelper(null);
+        }
+
+        private void LstDiscsImgBurn_Click(object sender, EventArgs e)
+        {
+            OpenImgBurnHelper(((ToolStripItem)sender).Tag as List<DiscItem>);
+        }
+
+        private List<DiscItem> GetImgBurnDiscs(IEnumerable<DiscItem> requestedDiscs)
+        {
+            DiscItem protectedLastDisc = GetProtectedLastDisc();
+            return (requestedDiscs ?? LstDiscs.Items.Cast<DiscItem>())
+                .Where(disc => disc.IsAvailable && disc != protectedLastDisc && disc.FileItems.Count > 0).ToList();
+        }
+
+        private void OpenImgBurnHelper(List<DiscItem> requestedDiscs)
+        {
+            if (DiscWorker.IsBusy) return;
+            List<DiscItem> discs = GetImgBurnDiscs(requestedDiscs);
+            if (discs.Count == 0)
+            {
+                MessageBox.Show(this, "没有可刻录的光盘。请先分配光盘，受保护的最后一张光盘和无效分配项会自动排除。",
+                    "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (var dialog = new ImgBurnDialog(discs.Select(disc => disc.Name), AllSettings,
+                _virtualDisk == null ? null : _virtualDisk.MountPoint, TxtOutputPath.Text))
+                dialog.ShowDialog(this);
+        }
+
         private bool TryUnmountVirtualDisk(bool confirmActiveHandles)
         {
             if (_virtualDisk == null) return true;
@@ -2561,6 +2593,7 @@ namespace DiscHelper
         {
             BtnVirtualDisk.Text = _virtualDisk == null ? "挂载虚拟磁盘" : "卸载虚拟磁盘";
             BtnVirtualDisk.Enabled = !DiscWorker.IsBusy;
+            BtnImgBurn.Enabled = !DiscWorker.IsBusy;
             CBoxSkipLastDisc.Enabled = _virtualDisk == null && !DiscWorker.IsBusy;
             BtnSegmentVirtualDisk.Enabled = !DiscWorker.IsBusy;
             TxtVirtualDiskDataPath.Enabled = _virtualDisk == null && !DiscWorker.IsBusy;
@@ -2650,6 +2683,11 @@ namespace DiscHelper
                     menuItem = DiscHelperMenuStrip.Items.Add($"输出选中光盘文件列表");
                     menuItem.Tag = discItem;
                     menuItem.Click += LstDiscsItemOutputFileList_Click;
+
+                    menuItem = DiscHelperMenuStrip.Items.Add("ImgBurn 批量刻录...");
+                    menuItem.Enabled = !DiscWorker.IsBusy && GetImgBurnDiscs(discItem).Count > 0;
+                    menuItem.Tag = discItem;
+                    menuItem.Click += LstDiscsImgBurn_Click;
 
                     menuItem = DiscHelperMenuStrip.Items.Add("删除光盘");
                     menuItem.Enabled = !DiscWorker.IsBusy && !includesProtectedDisc;

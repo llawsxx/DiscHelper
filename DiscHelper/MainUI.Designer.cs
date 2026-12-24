@@ -77,6 +77,7 @@
             this.BtnSaveSettings = new System.Windows.Forms.Button();
             this.BtnUndoSettings = new System.Windows.Forms.Button();
             this.BtnRedoSettings = new System.Windows.Forms.Button();
+            this.BtnImgBurn = new System.Windows.Forms.Button();
             this.LblComplexFileTemplate = new System.Windows.Forms.Label();
             this.CBoxTemplate = new System.Windows.Forms.ComboBox();
             this.PnlFiles.SuspendLayout();
@@ -544,7 +545,7 @@
             this.CBoxFirstFit.UseVisualStyleBackColor = true;
             // 
             // CBoxSkipLastDisc
-            //
+            // 
             this.CBoxSkipLastDisc.AutoSize = true;
             this.CBoxSkipLastDisc.Font = new System.Drawing.Font("微软雅黑", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
             this.CBoxSkipLastDisc.Location = new System.Drawing.Point(381, 52);
@@ -553,7 +554,7 @@
             this.CBoxSkipLastDisc.TabIndex = 36;
             this.CBoxSkipLastDisc.Text = "不操作最后一张光盘";
             this.CBoxSkipLastDisc.UseVisualStyleBackColor = true;
-            //
+            // 
             // DiscHelperMenuStrip
             // 
             this.DiscHelperMenuStrip.ImageScalingSize = new System.Drawing.Size(24, 24);
@@ -695,6 +696,17 @@
             this.BtnRedoSettings.UseVisualStyleBackColor = true;
             this.BtnRedoSettings.Click += new System.EventHandler(this.BtnRedoSettings_Click);
             // 
+            // BtnImgBurn
+            // 
+            this.BtnImgBurn.Font = new System.Drawing.Font("微软雅黑", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
+            this.BtnImgBurn.Location = new System.Drawing.Point(520, 47);
+            this.BtnImgBurn.Name = "BtnImgBurn";
+            this.BtnImgBurn.Size = new System.Drawing.Size(62, 29);
+            this.BtnImgBurn.TabIndex = 37;
+            this.BtnImgBurn.Text = "ImgBurn";
+            this.BtnImgBurn.UseVisualStyleBackColor = true;
+            this.BtnImgBurn.Click += new System.EventHandler(this.BtnImgBurn_Click);
+            // 
             // LblComplexFileTemplate
             // 
             this.LblComplexFileTemplate.AutoSize = true;
@@ -726,6 +738,7 @@
             this.Controls.Add(this.BtnSaveSettings);
             this.Controls.Add(this.BtnUndoSettings);
             this.Controls.Add(this.BtnRedoSettings);
+            this.Controls.Add(this.BtnImgBurn);
             this.Controls.Add(this.CBoxAllocatePolicy);
             this.Controls.Add(this.label7);
             this.Controls.Add(this.LblVirtualDiskHandles);
@@ -822,6 +835,7 @@
         private System.Windows.Forms.Button BtnSaveSettings;
         private System.Windows.Forms.Button BtnUndoSettings;
         private System.Windows.Forms.Button BtnRedoSettings;
+        private System.Windows.Forms.Button BtnImgBurn;
         private System.Windows.Forms.Label LblComplexFileTemplate;
         private System.Windows.Forms.ComboBox CBoxTemplate;
     }
