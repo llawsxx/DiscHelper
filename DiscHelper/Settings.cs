@@ -24,6 +24,7 @@ namespace DiscHelper
         public bool isCutFile = false;
         public bool GenerateFileList = false;
         public bool GenerateMp4PlaybackHeaders = false;
+        public bool SkipLastDisc = false;
         public long ReadBuffer = 1024 * 1024;
         public string ParArgument = "/sn32768";
         public string VirtualDiskDataPath = "data";
@@ -59,6 +60,7 @@ namespace DiscHelper
                 isCutFile = isCutFile,
                 GenerateFileList = GenerateFileList,
                 GenerateMp4PlaybackHeaders = GenerateMp4PlaybackHeaders,
+                SkipLastDisc = SkipLastDisc,
                 ReadBuffer = ReadBuffer,
                 ParArgument = ParArgument,
                 VirtualDiskDataPath = VirtualDiskDataPath,
@@ -215,6 +217,7 @@ namespace DiscHelper
         public bool isCutFile;
         public bool GenerateFileList;
         public bool GenerateMp4PlaybackHeaders;
+        public bool SkipLastDisc;
         public long ReadBuffer;
         public string ParArgument;
         public string VirtualDiskDataPath;
@@ -244,7 +247,8 @@ namespace DiscHelper
                 string.Equals(ParExePath, other.ParExePath, StringComparison.Ordinal) &&
                 isMove == other.isMove && GeneratePar == other.GeneratePar && isFirstFit == other.isFirstFit &&
                 isCutFile == other.isCutFile && GenerateFileList == other.GenerateFileList &&
-                GenerateMp4PlaybackHeaders == other.GenerateMp4PlaybackHeaders && ReadBuffer == other.ReadBuffer &&
+                GenerateMp4PlaybackHeaders == other.GenerateMp4PlaybackHeaders && SkipLastDisc == other.SkipLastDisc &&
+                ReadBuffer == other.ReadBuffer &&
                 string.Equals(ParArgument, other.ParArgument, StringComparison.Ordinal) &&
                 string.Equals(VirtualDiskDataPath, other.VirtualDiskDataPath, StringComparison.Ordinal) &&
                 SavedSelectedDiscIndex == other.SavedSelectedDiscIndex &&
@@ -339,6 +343,7 @@ namespace DiscHelper
                 isCutFile = isCutFile,
                 GenerateFileList = GenerateFileList,
                 GenerateMp4PlaybackHeaders = GenerateMp4PlaybackHeaders,
+                SkipLastDisc = SkipLastDisc,
                 ReadBuffer = ReadBuffer,
                 ParArgument = ParArgument,
                 VirtualDiskDataPath = VirtualDiskDataPath,

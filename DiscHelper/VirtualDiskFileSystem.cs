@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -68,14 +68,16 @@ namespace DiscHelper
         public event EventHandler ActiveFileHandleCountChanged;
         public readonly List<string> ScanWarnings = new List<string>();
 
-        public VirtualDiskFileSystem(IEnumerable<DiscItem> discs, string backendRoot)
+        public VirtualDiskFileSystem(IEnumerable<DiscItem> discs, string backendRoot, DiscItem excludedDisc = null)
         {
             _backendRoot = Path.GetFullPath(backendRoot);
             _volumePath = _backendRoot;
             Directory.CreateDirectory(_backendRoot);
             LoadBackendDirectory(new DirectoryInfo(_backendRoot), _root);
+            // Hide persisted files for the protected disc as well as its source mappings.
+            if (excludedDisc != null) _root.Children.Remove(excludedDisc.Name);
 
-            foreach (DiscItem disc in (discs ?? Enumerable.Empty<DiscItem>()).Where(item => item.IsAvailable))
+            foreach (DiscItem disc in (discs ?? Enumerable.Empty<DiscItem>()).Where(item => item.IsAvailable && item != excludedDisc))
             {
                 foreach (FileItem item in disc.FileItems)
                 {

@@ -64,6 +64,7 @@
             this.label7 = new System.Windows.Forms.Label();
             this.CBoxAllocatePolicy = new System.Windows.Forms.ComboBox();
             this.CBoxFirstFit = new System.Windows.Forms.CheckBox();
+            this.CBoxSkipLastDisc = new System.Windows.Forms.CheckBox();
             this.DiscHelperMenuStrip = new System.Windows.Forms.ContextMenuStrip(this.components);
             this.CboxCutFile = new System.Windows.Forms.CheckBox();
             this.CBoxGenFileList = new System.Windows.Forms.CheckBox();
@@ -327,9 +328,9 @@
             // LblVirtualDiskHandles
             // 
             this.LblVirtualDiskHandles.Font = new System.Drawing.Font("微软雅黑", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
-            this.LblVirtualDiskHandles.Location = new System.Drawing.Point(434, 47);
+            this.LblVirtualDiskHandles.Location = new System.Drawing.Point(567, 80);
             this.LblVirtualDiskHandles.Name = "LblVirtualDiskHandles";
-            this.LblVirtualDiskHandles.Size = new System.Drawing.Size(148, 29);
+            this.LblVirtualDiskHandles.Size = new System.Drawing.Size(128, 29);
             this.LblVirtualDiskHandles.TabIndex = 28;
             this.LblVirtualDiskHandles.Text = "虚拟磁盘句柄：0";
             this.LblVirtualDiskHandles.TextAlign = System.Drawing.ContentAlignment.MiddleRight;
@@ -542,6 +543,17 @@
             this.CBoxFirstFit.Text = "First Fit";
             this.CBoxFirstFit.UseVisualStyleBackColor = true;
             // 
+            // CBoxSkipLastDisc
+            //
+            this.CBoxSkipLastDisc.AutoSize = true;
+            this.CBoxSkipLastDisc.Font = new System.Drawing.Font("微软雅黑", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
+            this.CBoxSkipLastDisc.Location = new System.Drawing.Point(381, 52);
+            this.CBoxSkipLastDisc.Name = "CBoxSkipLastDisc";
+            this.CBoxSkipLastDisc.Size = new System.Drawing.Size(135, 21);
+            this.CBoxSkipLastDisc.TabIndex = 36;
+            this.CBoxSkipLastDisc.Text = "不操作最后一张光盘";
+            this.CBoxSkipLastDisc.UseVisualStyleBackColor = true;
+            //
             // DiscHelperMenuStrip
             // 
             this.DiscHelperMenuStrip.ImageScalingSize = new System.Drawing.Size(24, 24);
@@ -723,6 +735,7 @@
             this.Controls.Add(this.CBoxMoveFile);
             this.Controls.Add(this.CboxCutFile);
             this.Controls.Add(this.CBoxFirstFit);
+            this.Controls.Add(this.CBoxSkipLastDisc);
             this.Controls.Add(this.CBoxGenFileList);
             this.Controls.Add(this.CBoxGenMp4Headers);
             this.Controls.Add(this.CBoxGenPar);
@@ -796,6 +809,7 @@
         private System.Windows.Forms.Label label7;
         private System.Windows.Forms.ComboBox CBoxAllocatePolicy;
         private System.Windows.Forms.CheckBox CBoxFirstFit;
+        private System.Windows.Forms.CheckBox CBoxSkipLastDisc;
         private System.Windows.Forms.ContextMenuStrip DiscHelperMenuStrip;
         private System.Windows.Forms.CheckBox CboxCutFile;
         private System.Windows.Forms.CheckBox CBoxGenFileList;

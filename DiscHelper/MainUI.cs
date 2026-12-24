@@ -35,6 +35,8 @@ namespace DiscHelper
         {
             InitializeComponent();
             UpdateFileMoveButtons();
+            new ToolTip(components).SetToolTip(CBoxSkipLastDisc,
+                "最后一张有效光盘不生成 PAR2、不挂载，禁止删除光盘、移除或移出盘内文件。已有光盘时只能追加，不能重新分配。");
             this.FormClosing += DiskHelper_FormClosing;
 
             NumDiscCapacity.Maximum = long.MaxValue;
@@ -60,6 +62,7 @@ namespace DiscHelper
             CboxCutFile.Checked = settings.isCutFile;
             CBoxGenFileList.Checked = settings.GenerateFileList;
             CBoxGenMp4Headers.Checked = settings.GenerateMp4PlaybackHeaders;
+            CBoxSkipLastDisc.Checked = settings.SkipLastDisc;
             NumBuffer.Maximum = int.MaxValue;
             NumBuffer.Value = settings.ReadBuffer > int.MaxValue ? int.MaxValue : settings.ReadBuffer;
             TxtParArgument.Text = settings.ParArgument;
@@ -99,6 +102,7 @@ namespace DiscHelper
             AllSettings.isCutFile = CboxCutFile.Checked;
             AllSettings.GenerateFileList = CBoxGenFileList.Checked;
             AllSettings.GenerateMp4PlaybackHeaders = CBoxGenMp4Headers.Checked;
+            AllSettings.SkipLastDisc = CBoxSkipLastDisc.Checked;
             AllSettings.ReadBuffer = (long)NumBuffer.Value;
             AllSettings.ParArgument = TxtParArgument.Text;
             AllSettings.VirtualDiskDataPath = TxtVirtualDiskDataPath.Text.Trim();
@@ -269,6 +273,7 @@ namespace DiscHelper
             CboxCutFile.Checked = settings.isCutFile;
             CBoxGenFileList.Checked = settings.GenerateFileList;
             CBoxGenMp4Headers.Checked = settings.GenerateMp4PlaybackHeaders;
+            CBoxSkipLastDisc.Checked = settings.SkipLastDisc;
             NumBuffer.Value = Math.Min(NumBuffer.Maximum, Math.Max(NumBuffer.Minimum, settings.ReadBuffer));
             TxtParArgument.Text = settings.ParArgument ?? "";
             TxtVirtualDiskDataPath.Text = string.IsNullOrWhiteSpace(settings.VirtualDiskDataPath) ? "data" : settings.VirtualDiskDataPath;
@@ -469,6 +474,7 @@ namespace DiscHelper
             long ReadSize = (long)Args["Buffer"];
             bool generateMp4Headers = (bool)Args["GenerateMp4Headers"];
             List<DiscItem> allDiscItems = Args["AllDiscs"] as List<DiscItem>;
+            DiscItem protectedLastDisc = Args["ProtectedLastDisc"] as DiscItem;
             long TotalFileCount = 0;
             long FinishedFileCount = 0;
             ProcessStartInfo processStartInfo = null;
@@ -721,7 +727,7 @@ namespace DiscHelper
             {
                 if (!discItem.IsAvailable) continue;
                 string DiscPath = Path.Combine(OutputPath, discItem.Name);
-                if (discItem.IsGenPar && processStartInfo != null)
+                if (discItem != protectedLastDisc && discItem.IsGenPar && processStartInfo != null)
                 {
                     long RedundancySize = discItem.Capacity - discItem.Size;
                     RedundancySize = RedundancySize > MaxRedundancySize ? MaxRedundancySize : RedundancySize;
@@ -865,8 +871,35 @@ namespace DiscHelper
             return target;
         }
 
+        private DiscItem GetProtectedLastDisc()
+        {
+            return CBoxSkipLastDisc.Checked
+                ? LstDiscs.Items.Cast<DiscItem>().LastOrDefault(disc => disc.IsAvailable)
+                : null;
+        }
+
+        private bool IsProtectedDisc(DiscItem disc)
+        {
+            return disc != null && ReferenceEquals(disc, GetProtectedLastDisc());
+        }
+
+        private bool CheckProtectedDiscOperation(IEnumerable<DiscItem> discs)
+        {
+            if (!discs.Any(IsProtectedDisc)) return true;
+            MessageBox.Show("已启用“不操作最后一张光盘”，最后一张光盘只能追加，不能删除、移除或移出盘内文件。",
+                "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return false;
+        }
+
         private void BinPacking()
         {
+            if (DiscWorker.IsBusy) return;
+            if (GetProtectedLastDisc() != null)
+            {
+                MessageBox.Show("已启用“不操作最后一张光盘”，已有光盘不能重新分配，请使用追加功能。",
+                    "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             long DiscCapacity = (long)(NumDiscCapacity.Value - NumDiscRedundant.Value);
             if (DiscCapacity <= 0)
             {
@@ -883,6 +916,7 @@ namespace DiscHelper
             var DiscPrefix = TxtDiscNamePattern.Text;
             StringBuilder FileDuplicatePrompt = new StringBuilder();
             StringBuilder DiscDuplicatePrompt = new StringBuilder();
+            DiscNameGenerator = new NameGenerator(TxtDiscNamePattern.Text);
             LstDiscs.Items.Clear();
             LstDiscFiles.Items.Clear();
 
@@ -1328,6 +1362,7 @@ namespace DiscHelper
             }
             DiscHelperMenuStrip.Items.Clear();
             ToolStripItem allocate = DiscHelperMenuStrip.Items.Add("重新分配");
+            allocate.Enabled = GetProtectedLastDisc() == null;
             allocate.Click += AllocateDiscMenuItem_Click;
             ToolStripItem lastDisc = DiscHelperMenuStrip.Items.Add("追加到最后一张光盘（空间不足时新建）");
             lastDisc.Click += AppendDiscMenuItem_Click;
@@ -1336,7 +1371,6 @@ namespace DiscHelper
 
         private void AllocateDiscMenuItem_Click(object sender, EventArgs e)
         {
-            DiscNameGenerator = new NameGenerator(TxtDiscNamePattern.Text);
             BinPacking();
         }
 
@@ -1434,6 +1468,7 @@ namespace DiscHelper
 
         private void AppendFiles()
         {
+            if (DiscWorker.IsBusy) return;
             List<FileItem> files = (LstFiles.SelectedItems.Count > 0
                 ? LstFiles.SelectedItems.Cast<FileItem>()
                 : LstFiles.Items.Cast<FileItem>())
@@ -1584,6 +1619,7 @@ namespace DiscHelper
             Args["ParArgument"] = TxtParArgument.Text;
             Args["GenerateMp4Headers"] = CBoxGenMp4Headers.Checked;
             Args["AllDiscs"] = LstDiscs.Items.Cast<DiscItem>().ToList();
+            Args["ProtectedLastDisc"] = GetProtectedLastDisc();
             DiscWorker.RunWorkerAsync(Args);
             BtnOutputFile.Text = "停止输出";
             UpdateVirtualDiskButton();
@@ -1777,6 +1813,7 @@ namespace DiscHelper
 
         private void LstDiscFilesDeleteItem_Click(object sender, EventArgs e)
         {
+            if (DiscWorker.IsBusy || !CheckProtectedDiscOperation(new[] { CurrentDiscItem })) return;
             var item = (ToolStripItem)sender;
             var fileItemIndexes = item.Tag as List<int>;
             fileItemIndexes.Sort((x, y) => y.CompareTo(x));
@@ -1879,6 +1916,7 @@ namespace DiscHelper
 
         private void LstDiscFilesMove_Click(object sender, EventArgs e)
         {
+            if (DiscWorker.IsBusy || !CheckProtectedDiscOperation(new[] { CurrentDiscItem })) return;
             var item = (ToolStripItem)sender;
             var itemTuple = item.Tag as Tuple<DiscItem, List<int>>;
             DiscItem srcDisc = CurrentDiscItem;
@@ -1943,7 +1981,7 @@ namespace DiscHelper
 
                     foreach (DiscItem discItem in LstDiscs.Items)
                     {
-                        if (discItem != CurrentDiscItem && discItem.Remain >= fileSize)
+                        if (!IsProtectedDisc(CurrentDiscItem) && discItem != CurrentDiscItem && discItem.Remain >= fileSize)
                         {
                             var menuItem = DiscHelperMenuStrip.Items.Add("移动到 " + discItem.Name);
                             menuItem.Tag = new Tuple<DiscItem, List<int>>(discItem, fileItemIndexes);
@@ -1951,7 +1989,7 @@ namespace DiscHelper
                         }
                     }
 
-                    if (fileSize <= NumDiscCapacity.Value)
+                    if (!IsProtectedDisc(CurrentDiscItem) && fileSize <= NumDiscCapacity.Value)
                     {
                         var menuItem = DiscHelperMenuStrip.Items.Add("移动到新光盘");
                         menuItem.Tag = new Tuple<DiscItem, List<int>>(null, fileItemIndexes);
@@ -1960,6 +1998,7 @@ namespace DiscHelper
 
 
                     var deleteMenuItem = DiscHelperMenuStrip.Items.Add("移除文件");
+                    deleteMenuItem.Enabled = !IsProtectedDisc(CurrentDiscItem);
                     deleteMenuItem.Tag = fileItemIndexes;
                     deleteMenuItem.Click += LstDiscFilesDeleteItem_Click;
 
@@ -2175,8 +2214,10 @@ namespace DiscHelper
 
         private void LstDiscsItem_Click(object sender, EventArgs e)
         {
+            if (DiscWorker.IsBusy) return;
             var item = (ToolStripItem)sender;
             var discItems = item.Tag as List<DiscItem>;
+            if (!CheckProtectedDiscOperation(discItems)) return;
             foreach (var discItem in discItems)
             {
                 LstDiscs.Items.Remove(discItem);
@@ -2210,10 +2251,12 @@ namespace DiscHelper
 
         private void LstDiscsItemTriggerPar_Click(object sender, EventArgs e)
         {
+            if (DiscWorker.IsBusy) return;
             var item = (ToolStripItem)sender;
             var discItems = item.Tag as List<DiscItem>;
             foreach (var discItem in discItems)
             {
+                if (IsProtectedDisc(discItem)) continue;
                 discItem.IsGenPar = !discItem.IsGenPar;
                 RefreshDiscItem(discItem);
             }
@@ -2415,6 +2458,15 @@ namespace DiscHelper
             {
                 discs = LstDiscs.Items.Cast<DiscItem>().ToList();
             }
+            DiscItem protectedLastDisc = GetProtectedLastDisc();
+            bool skippedLastDisc = discs.Any(disc => ReferenceEquals(disc, protectedLastDisc));
+            discs = discs.Where(disc => !ReferenceEquals(disc, protectedLastDisc)).ToList();
+            if (skippedLastDisc && !discs.Any(disc => disc.IsAvailable))
+            {
+                MessageBox.Show("已启用“不操作最后一张光盘”，没有可挂载的其它光盘。",
+                    "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             if (discs.Any(disc => disc.FileItems.Any(item => !string.IsNullOrEmpty(item.CommandExe))))
             {
                 MessageBox.Show("包含高级文件的光盘不支持虚拟磁盘", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -2439,7 +2491,7 @@ namespace DiscHelper
                     return;
                 }
                 Directory.CreateDirectory(dataPath);
-                _virtualDisk = new VirtualDiskFileSystem(discs, dataPath);
+                _virtualDisk = new VirtualDiskFileSystem(discs, dataPath, protectedLastDisc);
                 _virtualDisk.ActiveFileHandleCountChanged += VirtualDisk_ActiveFileHandleCountChanged;
                 AllSettings.VirtualDiskDataPath = configuredPath;
                 if (!_virtualDisk.Mount(null))
@@ -2509,6 +2561,7 @@ namespace DiscHelper
         {
             BtnVirtualDisk.Text = _virtualDisk == null ? "挂载虚拟磁盘" : "卸载虚拟磁盘";
             BtnVirtualDisk.Enabled = !DiscWorker.IsBusy;
+            CBoxSkipLastDisc.Enabled = _virtualDisk == null && !DiscWorker.IsBusy;
             BtnSegmentVirtualDisk.Enabled = !DiscWorker.IsBusy;
             TxtVirtualDiskDataPath.Enabled = _virtualDisk == null && !DiscWorker.IsBusy;
             LblVirtualDiskHandles.Visible = _virtualDisk != null;
@@ -2570,10 +2623,14 @@ namespace DiscHelper
                     }
 
                     DiscHelperMenuStrip.Items.Add($"总大小 {((double)Size / 1024 / 1024).ToString("F2")} MB 剩余空间 {((double)Remain / 1024 / 1024).ToString("F2")} MB [共选中{discItem.Count}个]").Enabled = false;
+                    bool includesProtectedDisc = discItem.Any(IsProtectedDisc);
+                    if (includesProtectedDisc)
+                        DiscHelperMenuStrip.Items.Add("最后一张光盘受保护，只能追加").Enabled = false;
                     ToolStripItem menuItem;
                     if (!DiscWorker.IsBusy && _virtualDisk == null && discItem.All(disc => disc.IsAvailable))
                     {
                         menuItem = DiscHelperMenuStrip.Items.Add("挂载只读虚拟磁盘");
+                        menuItem.Enabled = discItem.Any(disc => !IsProtectedDisc(disc));
                         menuItem.Tag = discItem;
                         menuItem.Click += LstDiscsMountVirtualDisk_Click;
                     }
@@ -2595,10 +2652,12 @@ namespace DiscHelper
                     menuItem.Click += LstDiscsItemOutputFileList_Click;
 
                     menuItem = DiscHelperMenuStrip.Items.Add("删除光盘");
+                    menuItem.Enabled = !DiscWorker.IsBusy && !includesProtectedDisc;
                     menuItem.Tag = discItem;
                     menuItem.Click += LstDiscsItem_Click;
 
                     menuItem = DiscHelperMenuStrip.Items.Add("开启/关闭PAR冗余");
+                    menuItem.Enabled = !DiscWorker.IsBusy && !includesProtectedDisc;
                     menuItem.Tag = discItem;
                     menuItem.Click += LstDiscsItemTriggerPar_Click;
 
