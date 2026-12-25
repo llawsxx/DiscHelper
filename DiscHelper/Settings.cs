@@ -38,6 +38,7 @@ namespace DiscHelper
         public List<PersistedFileItem> SavedFiles = new List<PersistedFileItem>();
         public List<PersistedDiscItem> SavedDiscs = new List<PersistedDiscItem>();
         public List<Mp4SegmentManifest> Mp4SegmentManifests = new List<Mp4SegmentManifest>();
+        public bool Mp4SegmentManifestsInitialized;
         public int SavedSelectedDiscIndex = -1;
         public List<ComplexFileTemplate> ComplexFileTemplates = new List<ComplexFileTemplate>();
         // Previous successfully saved configurations, newest entry last.
@@ -49,9 +50,14 @@ namespace DiscHelper
         [XmlIgnore]
         public bool NeedsMp4ManifestSave;
 
-        internal void RefreshMp4SegmentManifests(IEnumerable<PersistedDiscItem> discs)
+        internal void RefreshMp4SegmentManifests(IEnumerable<PersistedDiscItem> discs, bool captureCurrentAllocation = false)
         {
-            NeedsMp4ManifestSave |= Mp4SegmentCatalog.Refresh(this, discs);
+            // After migration, the saved catalog is authoritative, including manual deletions.
+            // A new allocation or source change can capture complete maps again.
+            if (Mp4SegmentManifestsInitialized && !captureCurrentAllocation) return;
+            bool recoverHistory = !Mp4SegmentManifestsInitialized;
+            NeedsMp4ManifestSave |= Mp4SegmentCatalog.Refresh(this, discs, recoverHistory) || recoverHistory;
+            Mp4SegmentManifestsInitialized = true;
         }
 
         internal static List<Mp4SegmentManifest> CloneMp4Manifests(IEnumerable<Mp4SegmentManifest> manifests)
@@ -98,6 +104,7 @@ namespace DiscHelper
             snapshot.SavedFiles = (SavedFiles ?? new List<PersistedFileItem>()).Select(CloneFileItem).ToList();
             snapshot.SavedDiscs = (SavedDiscs ?? new List<PersistedDiscItem>()).Select(CloneDiscItem).ToList();
             snapshot.Mp4SegmentManifests = CloneMp4Manifests(Mp4SegmentManifests);
+            snapshot.Mp4SegmentManifestsInitialized = Mp4SegmentManifestsInitialized;
             snapshot.ComplexFileTemplates = (ComplexFileTemplates ?? new List<ComplexFileTemplate>())
                 .Select(CloneTemplate).ToList();
             return snapshot;
@@ -263,6 +270,7 @@ namespace DiscHelper
         public List<PersistedFileItem> SavedFiles = new List<PersistedFileItem>();
         public List<PersistedDiscItem> SavedDiscs = new List<PersistedDiscItem>();
         public List<Mp4SegmentManifest> Mp4SegmentManifests = new List<Mp4SegmentManifest>();
+        public bool Mp4SegmentManifestsInitialized;
         public int SavedSelectedDiscIndex = -1;
         public List<ComplexFileTemplate> ComplexFileTemplates = new List<ComplexFileTemplate>();
 
@@ -301,6 +309,7 @@ namespace DiscHelper
                 FileItemsEqual(SavedFiles, other.SavedFiles) &&
                 DiscItemsEqual(SavedDiscs, other.SavedDiscs) &&
                 Mp4ManifestsEqual(Mp4SegmentManifests, other.Mp4SegmentManifests) &&
+                Mp4SegmentManifestsInitialized == other.Mp4SegmentManifestsInitialized &&
                 TemplateItemsEqual(ComplexFileTemplates, other.ComplexFileTemplates);
         }
 
@@ -412,9 +421,9 @@ namespace DiscHelper
                 SavedFiles = (SavedFiles ?? new List<PersistedFileItem>()).Select(Settings.CloneFileItem).ToList(),
                 SavedDiscs = (SavedDiscs ?? new List<PersistedDiscItem>()).Select(Settings.CloneDiscItem).ToList(),
                 Mp4SegmentManifests = Settings.CloneMp4Manifests(Mp4SegmentManifests),
+                Mp4SegmentManifestsInitialized = Mp4SegmentManifestsInitialized,
                 ComplexFileTemplates = (ComplexFileTemplates ?? new List<ComplexFileTemplate>()).Select(Settings.CloneTemplate).ToList()
             };
-            settings.RefreshMp4SegmentManifests(settings.SavedDiscs);
             return settings;
         }
     }

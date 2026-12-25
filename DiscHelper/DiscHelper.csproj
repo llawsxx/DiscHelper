@@ -74,6 +74,9 @@
     </Compile>
     <Compile Include="Mp4PlaybackPackage.cs" />
     <Compile Include="Mp4SegmentCatalog.cs" />
+    <Compile Include="Mp4SegmentManifestDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="PasteArguments.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />

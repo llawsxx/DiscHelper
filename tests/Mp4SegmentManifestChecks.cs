@@ -42,6 +42,7 @@ internal static class Mp4SegmentManifestChecks
             CheckRecoveryValidation();
             CheckAllocationAndRemoval();
             CheckMov();
+            CheckManifestDeletion();
             if (args.Length > 0) CheckExistingConfiguration(Path.GetFullPath(args[0]));
             Console.WriteLine("Passed " + passed + " checks. Artifacts in " + scratch);
             return 0;
@@ -202,6 +203,100 @@ internal static class Mp4SegmentManifestChecks
                 "Tail-only MOV output also restores its complete map and produces playback metadata");
         }
         source = previousSource;
+    }
+
+    private static void CheckManifestDeletion()
+    {
+        Settings legacy = Partial(Full());
+        Settings restoredLegacy = legacy.CreateSnapshot().ToSettings();
+        restoredLegacy.ConfigHistory = Settings.CloneHistory(legacy.ConfigHistory);
+        Assert(restoredLegacy.SaveSettings("restored-legacy.xml") && restoredLegacy.Mp4SegmentManifests.Count == 1,
+            "Restoring a legacy partial snapshot recovers its map after attaching configuration history");
+        Settings settings = Full();
+        Assert(settings.SaveSettings("delete-full.xml"), "Complete allocation saves before manual cleanup");
+        Mp4SegmentManifest original = settings.Mp4SegmentManifests[0].Clone();
+        var unused = original.Clone();
+        unused.DestinationName = "unused.mp4";
+        settings.Mp4SegmentManifests.Add(unused);
+        settings.AddConfigHistory(settings.CreateSnapshot());
+        Assert(settings.SaveSettings("Settings.xml"), "Cleanup fixture includes active and unused records and history");
+        Type dialogType = typeof(MainUI).Assembly.GetType("DiscHelper.Mp4SegmentManifestDialog", true);
+        using (var dialog = (Form)Activator.CreateInstance(dialogType, new object[] { settings.Mp4SegmentManifests, settings.SavedDiscs }))
+        {
+            ListView records = Field<ListView>(dialog, "_records");
+            IntPtr recordHandle = records.Handle;
+            Assert(records.Items.Count == 2 && records.Items[0].SubItems[3].Text == "6" &&
+                records.Items[1].SubItems[3].Text == "未使用", "Manager distinguishes current and unused segment records");
+            Call(Field<Button>(dialog, "_deleteUnused"), "OnClick", EventArgs.Empty);
+            Assert(records.Items.Count == 1 && settings.Mp4SegmentManifests.Count == 2,
+                "Unused cleanup is staged and cancelling leaves the original configuration untouched");
+            Call(dialog, "SelectAll");
+            Call(dialog, "DeleteSelected");
+            Assert(records.Items.Count == 0 && (int)dialogType.GetProperty("RemovedCount").GetValue(dialog, null) == 2 &&
+                !Field<Button>(dialog, "_deleteUnused").Enabled, "Multi-selection can delete all records and empty state disables cleanup");
+        }
+        using (var ui = new MainUI())
+        {
+            Button entry = Field<Button>(ui, "BtnMp4Manifests");
+            Assert(ui.ClientRectangle.Contains(entry.Bounds) && !entry.Bounds.IntersectsWith(Field<TextBox>(ui, "TxtParArgument").Bounds),
+                "Manager entry fits in the main window beside PAR arguments");
+            using (var timer = new System.Windows.Forms.Timer { Interval = 30 })
+            {
+                Exception dialogFailure = null;
+                timer.Tick += (sender, args) =>
+                {
+                    Form manager = Application.OpenForms.Cast<Form>().FirstOrDefault(form => form.GetType() == dialogType);
+                    if (manager == null) return;
+                    timer.Stop();
+                    try
+                    {
+                        Field<Button>(manager, "_deleteUnused").PerformClick();
+                        Field<Button>(manager, "_save").PerformClick();
+                    }
+                    catch (Exception ex) { dialogFailure = ex; manager.DialogResult = DialogResult.Cancel; manager.Close(); }
+                };
+                timer.Start();
+                Call(ui, "BtnMp4Manifests_Click", null, EventArgs.Empty);
+                if (dialogFailure != null) throw dialogFailure;
+            }
+            Settings loaded = Settings.LoadSettings("Settings.xml");
+            Assert(loaded.Mp4SegmentManifests.Count == 1 && loaded.Mp4SegmentManifests[0].DestinationName == "movie.mp4" &&
+                !loaded.NeedsMp4ManifestSave, "Saving from the manager persists cleanup and reopening does not recover deleted records");
+            Assert(loaded.ConfigHistory.Last().Snapshot.Mp4SegmentManifests.Count == 2,
+                "Manager save records the original manifest list for configuration undo");
+            Settings undone = loaded.ConfigHistory.Last().Snapshot.ToSettings();
+            Settings redone = loaded.CreateSnapshot().ToSettings();
+            Assert(undone.Mp4SegmentManifests.Count == 2 && redone.Mp4SegmentManifests.Count == 1,
+                "Undo and redo snapshots restore the respective cleanup states");
+        }
+        settings = Settings.LoadSettings("Settings.xml");
+        SettingsSnapshot before = settings.CreateSnapshot();
+        settings.Mp4SegmentManifests.Clear();
+        settings.AddConfigHistory(before);
+        Assert(!before.ContentEquals(settings.CreateSnapshot()) && settings.SaveSettings("deleted-active.xml"),
+            "Manual deletion of an active record is a saved configuration change");
+        settings = Settings.LoadSettings("deleted-active.xml");
+        Assert(settings.Mp4SegmentManifests.Count == 0 && settings.Mp4SegmentManifestsInitialized &&
+            settings.ConfigHistory.Any(item => item.Snapshot.Mp4SegmentManifests.Count > 0),
+            "Deleted active records stay deleted even with a complete allocation and matching configuration history");
+        Assert(Resolve(settings, settings.SavedDiscs.Take(6).SelectMany(disc => disc.FileItems).ToList()).Segments.Count == 6 &&
+            settings.Mp4SegmentManifests.Count == 0,
+            "A complete current allocation can generate playback metadata without storing a deleted record again");
+        settings.SavedDiscs = settings.SavedDiscs.Skip(5).ToList();
+        settings.ConfigRedoHistory.Add(new SettingsHistoryEntry { Snapshot = before });
+        Assert(settings.SaveSettings("deleted-tail.xml"), "Tail-only configuration saves after active manifest deletion");
+        settings = Settings.LoadSettings("deleted-tail.xml");
+        Assert(settings.Mp4SegmentManifests.Count == 0 && ResolutionFails(settings),
+            "An incomplete allocation does not silently recover a deleted manifest from undo or redo history");
+        Assert(settings.CreateSnapshot().ContentEquals(settings.CreateSnapshot().ToSettings().CreateSnapshot()),
+            "Snapshot restoration preserves an intentionally empty initialized catalog");
+        settings.SavedDiscs = Full().SavedDiscs;
+        typeof(Settings).GetMethod("RefreshMp4SegmentManifests", Members).Invoke(settings,
+            new object[] { settings.SavedDiscs, true });
+        Assert(settings.Mp4SegmentManifests.Count == 1 && settings.Mp4SegmentManifests[0].Segments.Count == 6,
+            "A new complete allocation can record the deleted video's new manifest");
+        Assert(File.Exists(source) && new FileInfo(source).Length == 96 && settings.SavedDiscs.Count == 7,
+            "Cleanup preserves the original video and disc allocation");
     }
 
     private static void CheckExistingConfiguration(string path)

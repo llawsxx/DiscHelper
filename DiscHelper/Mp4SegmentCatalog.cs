@@ -55,7 +55,7 @@ namespace DiscHelper
                 Suffix.IsMatch(file.DestName) && Mp4PlaybackPackage.IsSupportedExtension(Suffix.Replace(file.DestName, ""));
         }
 
-        private static string Key(string sourcePath, string destinationName)
+        internal static string Key(string sourcePath, string destinationName)
         {
             if (string.IsNullOrEmpty(sourcePath) || string.IsNullOrEmpty(destinationName)) return null;
             try { return Path.GetFullPath(sourcePath) + "\0" + destinationName.Replace('/', '\\'); }
@@ -165,7 +165,7 @@ namespace DiscHelper
                 "】。请恢复该视频的完整分段分配记录后重试。");
         }
 
-        internal static bool Refresh(Settings settings, IEnumerable<PersistedDiscItem> discs)
+        internal static bool Refresh(Settings settings, IEnumerable<PersistedDiscItem> discs, bool recoverHistory)
         {
             if (settings.Mp4SegmentManifests == null) settings.Mp4SegmentManifests = new List<Mp4SegmentManifest>();
             var groups = Groups(discs).ToList();
@@ -176,7 +176,7 @@ namespace DiscHelper
                 if (complete != null) changed |= Store(settings.Mp4SegmentManifests, complete);
             }
             var unresolved = groups.Where(group => !settings.Mp4SegmentManifests.Any(item => Matches(item, group.Key, group))).ToList();
-            if (unresolved.Count == 0) return changed;
+            if (!recoverHistory || unresolved.Count == 0) return changed;
             var history = (settings.ConfigHistory ?? new List<SettingsHistoryEntry>()).AsEnumerable().Reverse()
                 .Concat((settings.ConfigRedoHistory ?? new List<SettingsHistoryEntry>()).AsEnumerable().Reverse());
             foreach (SettingsHistoryEntry entry in history)

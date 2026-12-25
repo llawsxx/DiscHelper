@@ -78,6 +78,7 @@
             this.BtnUndoSettings = new System.Windows.Forms.Button();
             this.BtnRedoSettings = new System.Windows.Forms.Button();
             this.BtnImgBurn = new System.Windows.Forms.Button();
+            this.BtnMp4Manifests = new System.Windows.Forms.Button();
             this.LblComplexFileTemplate = new System.Windows.Forms.Label();
             this.CBoxTemplate = new System.Windows.Forms.ComboBox();
             this.PnlFiles.SuspendLayout();
@@ -649,7 +650,7 @@
             this.TxtParArgument.Font = new System.Drawing.Font("微软雅黑", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
             this.TxtParArgument.Location = new System.Drawing.Point(251, 569);
             this.TxtParArgument.Name = "TxtParArgument";
-            this.TxtParArgument.Size = new System.Drawing.Size(434, 23);
+            this.TxtParArgument.Size = new System.Drawing.Size(314, 23);
             this.TxtParArgument.TabIndex = 7;
             // 
             // BtnAddComplexFile
@@ -707,6 +708,18 @@
             this.BtnImgBurn.UseVisualStyleBackColor = true;
             this.BtnImgBurn.Click += new System.EventHandler(this.BtnImgBurn_Click);
             // 
+            // BtnMp4Manifests
+            //
+            this.BtnMp4Manifests.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right)));
+            this.BtnMp4Manifests.Font = new System.Drawing.Font("微软雅黑", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
+            this.BtnMp4Manifests.Location = new System.Drawing.Point(571, 566);
+            this.BtnMp4Manifests.Name = "BtnMp4Manifests";
+            this.BtnMp4Manifests.Size = new System.Drawing.Size(114, 29);
+            this.BtnMp4Manifests.TabIndex = 38;
+            this.BtnMp4Manifests.Text = "MP4/MOV清单";
+            this.BtnMp4Manifests.UseVisualStyleBackColor = true;
+            this.BtnMp4Manifests.Click += new System.EventHandler(this.BtnMp4Manifests_Click);
+            //
             // LblComplexFileTemplate
             // 
             this.LblComplexFileTemplate.AutoSize = true;
@@ -739,6 +752,7 @@
             this.Controls.Add(this.BtnUndoSettings);
             this.Controls.Add(this.BtnRedoSettings);
             this.Controls.Add(this.BtnImgBurn);
+            this.Controls.Add(this.BtnMp4Manifests);
             this.Controls.Add(this.CBoxAllocatePolicy);
             this.Controls.Add(this.label7);
             this.Controls.Add(this.LblVirtualDiskHandles);
@@ -836,6 +850,7 @@
         private System.Windows.Forms.Button BtnUndoSettings;
         private System.Windows.Forms.Button BtnRedoSettings;
         private System.Windows.Forms.Button BtnImgBurn;
+        private System.Windows.Forms.Button BtnMp4Manifests;
         private System.Windows.Forms.Label LblComplexFileTemplate;
         private System.Windows.Forms.ComboBox CBoxTemplate;
     }

@@ -135,6 +135,31 @@ namespace DiscHelper
             return saved;
         }
 
+        private void BtnMp4Manifests_Click(object sender, EventArgs e)
+        {
+            if (DiscWorker.IsBusy) return;
+            using (var dialog = new Mp4SegmentManifestDialog(AllSettings.Mp4SegmentManifests, GetWorkspaceDiscs()))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK || !dialog.HasChanges) return;
+                var previous = AllSettings.Mp4SegmentManifests;
+                bool previousInitialized = AllSettings.Mp4SegmentManifestsInitialized;
+                bool previousNeedsSave = AllSettings.NeedsMp4ManifestSave;
+                AllSettings.Mp4SegmentManifests = dialog.Manifests;
+                AllSettings.Mp4SegmentManifestsInitialized = true;
+                AllSettings.NeedsMp4ManifestSave = true;
+                if (!SaveCurrentSettings(false))
+                {
+                    AllSettings.Mp4SegmentManifests = previous;
+                    AllSettings.Mp4SegmentManifestsInitialized = previousInitialized;
+                    AllSettings.NeedsMp4ManifestSave = previousNeedsSave;
+                    MessageBox.Show("分段清单保存失败，已保留原记录。请检查文件权限。", "错误",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+                TxtCMDOutput.AppendText("已删除 " + dialog.RemovedCount + " 条 MP4/MOV 分段清单记录并保存配置，可通过撤回配置恢复。" + Environment.NewLine);
+            }
+        }
+
         private void BtnSaveSettings_Click(object sender, EventArgs e)
         {
             SaveCurrentSettings(true);
@@ -1152,7 +1177,7 @@ namespace DiscHelper
                 }
             }
 
-            CaptureMp4SegmentManifests();
+            CaptureMp4SegmentManifests(true);
 
             TxtCMDOutput.AppendText($"总数 {FileItems.Count + NotOKFileItems.Count} 分配 {FileItems.Count} ({ToGigaByte(OKFileSize)}) 个 失败 {NotOKFileItems.Count} ({ToGigaByte(NoOKFileSize)}) 个" +
                 $" 空间浪费 {ToGigaByte(TotalDiscRemain)} 利用率 {((double)TotalDiscSize / (DiscCapacity * TotalDiscAvailable)).ToString("F4")} 光盘用量 {TotalDiscAvailable}{Environment.NewLine}");
@@ -1615,7 +1640,7 @@ namespace DiscHelper
 
             foreach (DiscItem changedDisc in changedDiscs) RefreshDiscItem(changedDisc);
             LastAllDiscItems = LstDiscs.Items.Cast<DiscItem>().Where(disc => disc.IsAvailable).ToList();
-            CaptureMp4SegmentManifests();
+            CaptureMp4SegmentManifests(true);
             if (CurrentDiscItem != null)
             {
                 LstDiscs.SelectedItem = CurrentDiscItem;
@@ -1957,6 +1982,7 @@ namespace DiscHelper
                         listed.CreateTime = sourceInfo.CreationTime;
                     }
                 }
+                CaptureMp4SegmentManifests(true);
                 RefreshDiscItem(CurrentDiscItem);
                 if (CurrentDiscItem != null) LstDiscs.SelectedItem = CurrentDiscItem;
             }
@@ -2454,9 +2480,9 @@ namespace DiscHelper
             }
         }
 
-        private void CaptureMp4SegmentManifests()
+        private void CaptureMp4SegmentManifests(bool captureCurrentAllocation = false)
         {
-            AllSettings.RefreshMp4SegmentManifests(GetWorkspaceDiscs());
+            AllSettings.RefreshMp4SegmentManifests(GetWorkspaceDiscs(), captureCurrentAllocation);
         }
 
         private bool ValidateMp4PlaybackManifests(List<DiscItem> outputDiscs)
@@ -2664,6 +2690,7 @@ namespace DiscHelper
             BtnVirtualDisk.Text = _virtualDisk == null ? "挂载虚拟磁盘" : "卸载虚拟磁盘";
             BtnVirtualDisk.Enabled = !DiscWorker.IsBusy;
             BtnImgBurn.Enabled = !DiscWorker.IsBusy;
+            BtnMp4Manifests.Enabled = !DiscWorker.IsBusy;
             CBoxSkipLastDisc.Enabled = _virtualDisk == null && !DiscWorker.IsBusy;
             BtnSegmentVirtualDisk.Enabled = !DiscWorker.IsBusy;
             TxtVirtualDiskDataPath.Enabled = _virtualDisk == null && !DiscWorker.IsBusy;
