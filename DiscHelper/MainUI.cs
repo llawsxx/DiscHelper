@@ -36,7 +36,7 @@ namespace DiscHelper
             InitializeComponent();
             UpdateFileMoveButtons();
             new ToolTip(components).SetToolTip(CBoxSkipLastDisc,
-                "最后一张有效光盘不生成 PAR2、不挂载，禁止删除光盘、移除或移出盘内文件。已有光盘时只能追加，不能重新分配。");
+                "最后一张有效光盘不输出任何文件（含列表、PAR2 和播放头）、不挂载。与末盘共享高级文件的光盘不能输出。禁止删除末盘、移除或移出盘内文件，已有光盘时只能追加，不能重新分配。");
             this.FormClosing += DiskHelper_FormClosing;
 
             NumDiscCapacity.Maximum = long.MaxValue;
@@ -108,7 +108,7 @@ namespace DiscHelper
             AllSettings.VirtualDiskDataPath = TxtVirtualDiskDataPath.Text.Trim();
             SaveWorkspace();
             SettingsSnapshot currentSettings = AllSettings.CreateSnapshot();
-            if (previousSettings != null && previousSettings.ContentEquals(currentSettings))
+            if (previousSettings != null && previousSettings.ContentEquals(currentSettings) && !AllSettings.NeedsMp4ManifestSave)
             {
                 if (showMessage)
                     MessageBox.Show("配置未变化，无需保存。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -343,8 +343,10 @@ namespace DiscHelper
                 Text = UserState;
         }
 
-        private void OutputFileListTxt(List<DiscItem> discItems)
+        private bool OutputFileListTxt(List<DiscItem> discItems)
         {
+            discItems = GetOutputDiscs(discItems);
+            if (discItems.Count == 0) return false;
             string OutputPath = NormalizeOutputPath(TxtOutputPath.Text);
             Directory.CreateDirectory(OutputPath);
             foreach (var discItem in discItems)
@@ -364,6 +366,7 @@ namespace DiscHelper
                     }
                 }
             }
+            return true;
         }
         private List<Tuple<FileItem,DiscItem>> findAllSameFile(List<DiscItem> discItems,int FileId)
         {
@@ -474,7 +477,13 @@ namespace DiscHelper
             long ReadSize = (long)Args["Buffer"];
             bool generateMp4Headers = (bool)Args["GenerateMp4Headers"];
             List<DiscItem> allDiscItems = Args["AllDiscs"] as List<DiscItem>;
+            var mp4Manifests = Args.ContainsKey("Mp4SegmentManifests")
+                ? Args["Mp4SegmentManifests"] as List<Mp4SegmentManifest> : new List<Mp4SegmentManifest>();
             DiscItem protectedLastDisc = Args["ProtectedLastDisc"] as DiscItem;
+            discItems = discItems.Where(disc => disc.IsAvailable && disc != protectedLastDisc).ToList();
+            string protectionError = GetProtectedComplexFileOutputError(discItems, protectedLastDisc);
+            if (protectionError != null) throw new InvalidOperationException(protectionError);
+            if (discItems.Count == 0) return;
             long TotalFileCount = 0;
             long FinishedFileCount = 0;
             ProcessStartInfo processStartInfo = null;
@@ -719,7 +728,7 @@ namespace DiscHelper
             }
 
             if (generateMp4Headers && !worker.CancellationPending)
-                GenerateMp4PlaybackPackages(allDiscItems, discItems, OutputPath, worker);
+                GenerateMp4PlaybackPackages(allDiscItems, discItems, OutputPath, worker, mp4Manifests);
 
             //由于高级文件的存在，如果一个discItem有不是isFirstCommand的FileItem，就需要其它discItem生成完才会有这个isFirstCommand为false的FileItem的生成
             //所以GenPar移到这里
@@ -876,6 +885,33 @@ namespace DiscHelper
             return CBoxSkipLastDisc.Checked
                 ? LstDiscs.Items.Cast<DiscItem>().LastOrDefault(disc => disc.IsAvailable)
                 : null;
+        }
+
+        private List<DiscItem> GetOutputDiscs(IEnumerable<DiscItem> discs)
+        {
+            DiscItem protectedLastDisc = GetProtectedLastDisc();
+            return (discs ?? Enumerable.Empty<DiscItem>())
+                .Where(disc => disc.IsAvailable && disc != protectedLastDisc).ToList();
+        }
+
+        private static string GetProtectedComplexFileOutputError(IEnumerable<DiscItem> outputDiscs, DiscItem protectedLastDisc)
+        {
+            if (protectedLastDisc == null) return null;
+            var protectedFileIds = new HashSet<int>(protectedLastDisc.FileItems
+                .Where(file => !string.IsNullOrEmpty(file.CommandExe)).Select(file => file.FileId));
+            var conflicts = new List<string>();
+            foreach (DiscItem disc in outputDiscs.Where(disc => disc.IsAvailable && disc != protectedLastDisc))
+            {
+                foreach (FileItem file in disc.FileItems
+                    .Where(file => !string.IsNullOrEmpty(file.CommandExe) && protectedFileIds.Contains(file.FileId))
+                    .GroupBy(file => file.FileId).Select(group => group.First()))
+                    conflicts.Add(string.Format("光盘【{0}】中的高级文件【{1}】", disc.Name, file.DestName ?? file.Name));
+            }
+            if (conflicts.Count == 0) return null;
+            return "已启用“不操作最后一张光盘”，以下高级文件与受保护末盘【" + protectedLastDisc.Name +
+                "】共享同一份高级文件，无法单独生成。" + Environment.NewLine +
+                string.Join(Environment.NewLine, conflicts) + Environment.NewLine +
+                "本次光盘输出已取消，未生成任何文件。请调整分配或关闭“不操作最后一张光盘”后再输出。";
         }
 
         private bool IsProtectedDisc(DiscItem disc)
@@ -1115,6 +1151,8 @@ namespace DiscHelper
                     LastAllDiscItems.Add(item);
                 }
             }
+
+            CaptureMp4SegmentManifests();
 
             TxtCMDOutput.AppendText($"总数 {FileItems.Count + NotOKFileItems.Count} 分配 {FileItems.Count} ({ToGigaByte(OKFileSize)}) 个 失败 {NotOKFileItems.Count} ({ToGigaByte(NoOKFileSize)}) 个" +
                 $" 空间浪费 {ToGigaByte(TotalDiscRemain)} 利用率 {((double)TotalDiscSize / (DiscCapacity * TotalDiscAvailable)).ToString("F4")} 光盘用量 {TotalDiscAvailable}{Environment.NewLine}");
@@ -1577,6 +1615,7 @@ namespace DiscHelper
 
             foreach (DiscItem changedDisc in changedDiscs) RefreshDiscItem(changedDisc);
             LastAllDiscItems = LstDiscs.Items.Cast<DiscItem>().Where(disc => disc.IsAvailable).ToList();
+            CaptureMp4SegmentManifests();
             if (CurrentDiscItem != null)
             {
                 LstDiscs.SelectedItem = CurrentDiscItem;
@@ -1608,6 +1647,23 @@ namespace DiscHelper
             {
                 return;
             }
+            discItems = GetOutputDiscs(discItems);
+            if (discItems.Count == 0)
+            {
+                MessageBox.Show("没有可输出的光盘。启用“不操作最后一张光盘”后，末盘不会输出任何文件。",
+                    "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            string protectionError = GetProtectedComplexFileOutputError(discItems, GetProtectedLastDisc());
+            if (protectionError != null)
+            {
+                TxtCMDOutput.AppendText(protectionError + Environment.NewLine);
+                MessageBox.Show(protectionError, "无法输出光盘", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            if (!CheckDiscItems(discItems) || !CheckDuplicateFileItems(discItems) || !ValidateOutputSources(discItems)) return;
+            if (CBoxGenMp4Headers.Checked && !ValidateMp4PlaybackManifests(discItems)) return;
+            if (CBoxGenFileList.Checked) OutputFileListTxt(discItems);
             Dictionary<string, object> Args = new Dictionary<string, object>();
             Args["isMove"] = CBoxMoveFile.Checked;
             Args["OutputPath"] = TxtOutputPath.Text;
@@ -1619,6 +1675,7 @@ namespace DiscHelper
             Args["ParArgument"] = TxtParArgument.Text;
             Args["GenerateMp4Headers"] = CBoxGenMp4Headers.Checked;
             Args["AllDiscs"] = LstDiscs.Items.Cast<DiscItem>().ToList();
+            Args["Mp4SegmentManifests"] = Settings.CloneMp4Manifests(AllSettings.Mp4SegmentManifests);
             Args["ProtectedLastDisc"] = GetProtectedLastDisc();
             DiscWorker.RunWorkerAsync(Args);
             BtnOutputFile.Text = "停止输出";
@@ -1766,15 +1823,7 @@ namespace DiscHelper
                 MessageBox.Show("没有文件可输出", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            if (!ValidateOutputSources(discItems)) return;
-            if (CBoxGenFileList.Checked)
-            {
-                OutputFileListTxt(discItems);
-            }
-            if (CheckDiscItems(discItems) && CheckDuplicateFileItems(discItems))
-            {
-                OutputFileDoWork(discItems);
-            }
+            OutputFileDoWork(discItems);
         }
 
         private void RefreshDiscItem(DiscItem item)
@@ -2218,6 +2267,7 @@ namespace DiscHelper
             var item = (ToolStripItem)sender;
             var discItems = item.Tag as List<DiscItem>;
             if (!CheckProtectedDiscOperation(discItems)) return;
+            CaptureMp4SegmentManifests();
             foreach (var discItem in discItems)
             {
                 LstDiscs.Items.Remove(discItem);
@@ -2230,21 +2280,19 @@ namespace DiscHelper
         {
             var item = (ToolStripItem)sender;
             List<DiscItem> discItems = item.Tag as List<DiscItem>;
-            if (!ValidateOutputSources(discItems)) return;
-            if (CBoxGenFileList.Checked)
-            {
-                OutputFileListTxt(discItems);
-            }
-            if (CheckDiscItems(discItems) && CheckDuplicateFileItems(discItems))
-            {
-                OutputFileDoWork(discItems);
-            }
+            OutputFileDoWork(discItems);
         }
 
         private void LstDiscsItemOutputFileList_Click(object sender, EventArgs e)
         {
             var item = (ToolStripItem)sender;
-            OutputFileListTxt(item.Tag as List<DiscItem>);
+            if (DiscWorker.IsBusy) return;
+            if (!OutputFileListTxt(item.Tag as List<DiscItem>))
+            {
+                MessageBox.Show("没有可输出的文件列表。启用“不操作最后一张光盘”后，末盘不会输出任何文件。",
+                    "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             MessageBox.Show("输出成功", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
@@ -2369,7 +2417,7 @@ namespace DiscHelper
         }
 
         private void GenerateMp4PlaybackPackages(List<DiscItem> allDiscs, List<DiscItem> outputDiscs,
-            string outputPath, BackgroundWorker worker)
+            string outputPath, BackgroundWorker worker, IEnumerable<Mp4SegmentManifest> manifests)
         {
             var allEntries = (allDiscs ?? new List<DiscItem>())
                 .Where(disc => disc.IsAvailable)
@@ -2383,19 +2431,13 @@ namespace DiscHelper
             foreach (var group in allEntries)
             {
                 var ordered = group.OrderBy(entry => entry.File.StartPos).ToList();
-                if (ordered.Count < 2 || !ordered.Any(entry => outputSet.Contains(entry.Disc))) continue;
+                if (!ordered.Any(entry => outputSet.Contains(entry.Disc))) continue;
                 string sourcePath = ordered[0].File.Name;
                 string baseDestination = StripSegmentSuffix(ordered[0].File.DestName);
                 try
                 {
-                    var segments = ordered.Select((entry, index) => new Mp4PlaybackSegment
-                    {
-                        FileName = Path.GetFileName(entry.File.DestName),
-                        Offset = entry.File.StartPos,
-                        Length = entry.File.Size,
-                        Index = index + 1,
-                        Total = ordered.Count
-                    }).ToList();
+                    var manifest = Mp4SegmentCatalog.Resolve(ordered.Select(entry => PersistedFileItem.FromFileItem(entry.File)), manifests);
+                    var segments = manifest.Segments;
                     string relativeDirectory = Path.GetDirectoryName(baseDestination) ?? string.Empty;
                     var targetDirectories = ordered
                         .Where(entry => outputSet.Contains(entry.Disc))
@@ -2410,6 +2452,34 @@ namespace DiscHelper
                     TxtCMDOutput.BeginInvoke(new MethodInvoker(() => TxtCMDOutput.AppendText(message + Environment.NewLine)));
                 }
             }
+        }
+
+        private void CaptureMp4SegmentManifests()
+        {
+            AllSettings.RefreshMp4SegmentManifests(GetWorkspaceDiscs());
+        }
+
+        private bool ValidateMp4PlaybackManifests(List<DiscItem> outputDiscs)
+        {
+            CaptureMp4SegmentManifests();
+            var outputKeys = new HashSet<string>(Mp4SegmentCatalog.Groups(outputDiscs.Select(PersistDisc))
+                .Select(group => group.Key), StringComparer.OrdinalIgnoreCase);
+            var errors = new List<string>();
+            foreach (var group in Mp4SegmentCatalog.Groups(GetWorkspaceDiscs()).Where(group => outputKeys.Contains(group.Key)))
+            {
+                try
+                {
+                    var manifest = Mp4SegmentCatalog.Resolve(group, AllSettings.Mp4SegmentManifests);
+                    if (new FileInfo(manifest.SourcePath).Length != manifest.OriginalLength)
+                        throw new InvalidDataException("原文件大小与完整分段清单不一致【" + manifest.DestinationName + "】。");
+                }
+                catch (Exception ex) { errors.Add(ex.Message); }
+            }
+            if (errors.Count == 0) return true;
+            string message = "MP4/MOV 独立头检查失败，本次输出已取消。" + Environment.NewLine + string.Join(Environment.NewLine, errors);
+            TxtCMDOutput.AppendText(message + Environment.NewLine);
+            MessageBox.Show(message, "无法生成独立头", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
         }
 
         private static string StripSegmentSuffix(string name)
@@ -2627,7 +2697,18 @@ namespace DiscHelper
         {
             AllSettings.SavedFiles = LstFiles.Items.Cast<FileItem>().Select(PersistedFileItem.FromFileItem).ToList();
             AllSettings.SavedSelectedDiscIndex = LstDiscs.SelectedIndex;
-            AllSettings.SavedDiscs = LstDiscs.Items.Cast<DiscItem>().Select(disc => new PersistedDiscItem
+            AllSettings.SavedDiscs = GetWorkspaceDiscs();
+            AllSettings.RefreshMp4SegmentManifests(AllSettings.SavedDiscs);
+        }
+
+        private List<PersistedDiscItem> GetWorkspaceDiscs()
+        {
+            return LstDiscs.Items.Cast<DiscItem>().Select(PersistDisc).ToList();
+        }
+
+        private static PersistedDiscItem PersistDisc(DiscItem disc)
+        {
+            return new PersistedDiscItem
             {
                 Name = disc.Name,
                 OriginalName = disc.OriginalName,
@@ -2635,7 +2716,7 @@ namespace DiscHelper
                 IsAvailable = disc.IsAvailable,
                 IsGenPar = disc.IsGenPar,
                 FileItems = disc.FileItems.Select(PersistedFileItem.FromFileItem).ToList()
-            }).ToList();
+            };
         }
 
 
@@ -2676,11 +2757,13 @@ namespace DiscHelper
                     if (!DiscWorker.IsBusy)
                     {
                         menuItem = DiscHelperMenuStrip.Items.Add($"输出选中光盘");
+                        menuItem.Enabled = GetOutputDiscs(discItem).Count > 0;
                         menuItem.Tag = discItem;
                         menuItem.Click += LstDiscsItemOutput_Click;
                     }
 
                     menuItem = DiscHelperMenuStrip.Items.Add($"输出选中光盘文件列表");
+                    menuItem.Enabled = !DiscWorker.IsBusy && GetOutputDiscs(discItem).Count > 0;
                     menuItem.Tag = discItem;
                     menuItem.Click += LstDiscsItemOutputFileList_Click;
 

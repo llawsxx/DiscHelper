@@ -1,4 +1,4 @@
-﻿// Run these commands in a Visual Studio Developer PowerShell from the repository root.
+// Run these commands in a Visual Studio Developer PowerShell from the repository root.
 // msbuild DiscHelper\DiscHelper.csproj /t:Build /p:Configuration=Debug
 // csc /nologo /out:DiscHelper\bin\Debug\LastDiscProtectionChecks.exe /r:DiscHelper\bin\Debug\DiscHelper.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll tests\LastDiscProtectionChecks.cs
 // .\DiscHelper\bin\Debug\LastDiscProtectionChecks.exe
@@ -42,6 +42,12 @@ internal static class LastDiscProtectionChecks
         if (args.Length > 0 && args[0] == "create")
         {
             File.WriteAllText(args.First(arg => arg.EndsWith(".par2", StringComparison.OrdinalIgnoreCase)), "parity check");
+            return 0;
+        }
+        if (args.Length > 0 && args[0] == "advanced")
+        {
+            byte[] bytes = Enumerable.Range(1, 8).Select(value => (byte)value).ToArray();
+            Console.OpenStandardOutput().Write(bytes, 0, bytes.Length);
             return 0;
         }
         interactive = args.Contains("--interactive");
@@ -151,6 +157,8 @@ internal static class LastDiscProtectionChecks
                 Assert(Field<ListBox>(initial, "LstDiscs").Items.Count == 1 && ReferenceEquals(originalLast, Call(initial, "GetProtectedLastDisc")) &&
                     Field<long>(originalLast, "Size") == 30, "Append within available space retains the same protected last disc");
             }
+            CheckAdditionalOutputRules();
+            CheckAdvancedFileProtection();
             Console.WriteLine("Passed " + passed + " checks. Artifacts in " + Environment.CurrentDirectory);
             return 0;
         }
@@ -202,41 +210,256 @@ internal static class LastDiscProtectionChecks
         Settings settings = Field<Settings>(ui, "AllSettings");
         settings.ParExePath = Assembly.GetExecutingAssembly().Location;
         Field<CheckBox>(ui, "CBoxGenPar").Checked = true;
+        Field<CheckBox>(ui, "CBoxGenFileList").Checked = true;
         Field<TextBox>(ui, "TxtParArgument").Text = "";
         Field<TextBox>(ui, "TxtOutputPath").Text = "output";
-        ui.CreateControl();
-        Field<RichTextBox>(ui, "TxtCMDOutput").CreateControl();
-        BackgroundWorker worker = Field<BackgroundWorker>(ui, "DiscWorker");
-        Exception error = null;
-        worker.RunWorkerCompleted += (sender, args) => error = args.Error;
-        Call(ui, "OutputFileDoWork", DiscList(first, previousLast, newLast));
-        Assert(!Field<CheckBox>(ui, "CBoxSkipLastDisc").Enabled, "Protection option is fixed during background output");
-        Stopwatch watch = Stopwatch.StartNew();
-        while (worker.IsBusy && watch.ElapsedMilliseconds < 15000)
-        {
-            Application.DoEvents();
-            Thread.Sleep(10);
-        }
-        Application.DoEvents();
-        if (error != null) throw new Exception("Output worker failed", error);
-        Assert(!worker.IsBusy, "Output worker completes");
+        RunOutput(ui, () => Call(ui, "BtnOutputFile_Click", null, EventArgs.Empty));
         string newName = Field<string>(newLast, "Name");
         Assert(File.Exists(Path.Combine("output", "Test_Disc_1", "Test_Disc_1.par2")) &&
             File.Exists(Path.Combine("output", "Test_Disc_2", "Test_Disc_2.par2")) &&
-            !Directory.GetFiles(Path.Combine("output", newName), "*.par2").Any(),
-            "PAR generation includes previous discs and skips the global last disc");
-        string protectedFile = Path.Combine("output", newName, ((FileItem)DiscFiles(newLast)[0]).DestName);
-        FileItem protectedSegment = (FileItem)DiscFiles(newLast)[0];
-        Assert(File.Exists(protectedFile) && File.ReadAllBytes(protectedFile).SequenceEqual(
-            File.ReadAllBytes(protectedSegment.Name).Skip((int)protectedSegment.StartPos).Take((int)protectedSegment.Size)),
-            "Regular file output preserves every byte of the protected segment");
+            !Directory.Exists(Path.Combine("output", newName)),
+            "Full output produces earlier discs and PAR2 without creating the protected disc directory");
+        Assert(File.Exists(Path.Combine("output", "Test_Disc_1.txt")) &&
+            File.Exists(Path.Combine("output", "Test_Disc_2.txt")) &&
+            !File.Exists(Path.Combine("output", newName + ".txt")),
+            "Full output omits the protected disc list");
+        FileItem firstSegment = (FileItem)DiscFiles(first)[0];
+        Assert(File.ReadAllBytes(Path.Combine("output", "Test_Disc_1", firstSegment.DestName)).SequenceEqual(
+            File.ReadAllBytes(firstSegment.Name).Skip((int)firstSegment.StartPos).Take((int)firstSegment.Size)),
+            "Output preserves the earlier disc segment bytes");
         Field<TextBox>(ui, "TxtOutputPath").Text = "selected-output";
-        Call(ui, "OutputFileDoWork", DiscList(first));
-        watch.Restart();
-        while (worker.IsBusy && watch.ElapsedMilliseconds < 15000) { Application.DoEvents(); Thread.Sleep(10); }
-        Application.DoEvents();
-        Assert(!worker.IsBusy && File.Exists(Path.Combine("selected-output", "Test_Disc_1", "Test_Disc_1.par2")),
-            "Output selection does not redefine which disc is last");
+        RunOutput(ui, () => Call(ui, "LstDiscsItemOutput_Click", Tagged(DiscList(first)), EventArgs.Empty));
+        Assert(File.Exists(Path.Combine("selected-output", "Test_Disc_1", "Test_Disc_1.par2")),
+            "Selected output uses the global last disc for protection");
+        Field<TextBox>(ui, "TxtOutputPath").Text = "lists-only";
+        Assert((bool)Call(ui, "OutputFileListTxt", DiscList(first, previousLast, newLast)) &&
+            File.Exists(Path.Combine("lists-only", "Test_Disc_1.txt")) &&
+            !File.Exists(Path.Combine("lists-only", newName + ".txt")),
+            "List-only output skips the protected disc in a mixed selection");
+        Field<TextBox>(ui, "TxtOutputPath").Text = "protected-list-only";
+        Assert(!(bool)Call(ui, "OutputFileListTxt", DiscList(newLast)) && !Directory.Exists("protected-list-only"),
+            "List-only output of the protected disc creates no directory");
+    }
+
+    private static void CheckAdditionalOutputRules()
+    {
+        using (MainUI ui = new MainUI())
+        {
+            string moveSource = WriteSource("move-allowed.bin", 16);
+            string protectedSource = WriteSource("move-protected.bin", 16);
+            object first = NewDisc("Move_First", new FileItem(moveSource));
+            object last = NewDisc("Move_Last", new FileItem(protectedSource), new FileItem
+            {
+                Name = "missing-source.bin", DestName = "missing-source.bin", Size = 1
+            }, new FileItem
+            {
+                Name = "protected-generated.bin", DestName = "protected-generated.bin", Size = 1,
+                CommandExe = "missing-generator.exe", FileId = 500, isFirstCommand = true
+            });
+            object invalid = NewDisc("[INVALID DISC]", new FileItem { Name = "missing-invalid.bin", Size = 1 });
+            Set(invalid, "IsAvailable", false);
+            ConfigureOutput(ui, first, last, invalid);
+            Field<CheckBox>(ui, "CBoxMoveFile").Checked = true;
+            Field<TextBox>(ui, "TxtOutputPath").Text = "move-output";
+            RunOutput(ui, () => Call(ui, "OutputFileDoWork", DiscList(first, last, invalid)));
+            Assert(!File.Exists(moveSource) && File.Exists(Path.Combine("move-output", "Move_First", "move-allowed.bin")) &&
+                File.Exists(protectedSource) && !Directory.Exists(Path.Combine("move-output", "Move_Last")),
+                "Move output leaves the protected source intact and ignores its unavailable source and generator");
+            Assert(!Directory.Exists(Path.Combine("move-output", "[INVALID DISC]")), "Invalid allocation is not output");
+            Directory.CreateDirectory(Path.Combine("existing-output", "Move_Last"));
+            string sentinel = Path.Combine("existing-output", "Move_Last", "keep.bin");
+            string list = Path.Combine("existing-output", "Move_Last.txt");
+            File.WriteAllText(sentinel, "keep payload");
+            File.WriteAllText(list, "keep list");
+            Field<TextBox>(ui, "TxtOutputPath").Text = "existing-output";
+            Assert(!(bool)Call(ui, "OutputFileListTxt", DiscList(last)) && File.ReadAllText(list) == "keep list" &&
+                File.ReadAllText(sentinel) == "keep payload", "Protected existing lists and payloads remain untouched");
+            object copyFirst = NewDisc("Copy_First", new FileItem(WriteSource("copy-allowed.bin", 16)));
+            ConfigureOutput(ui, copyFirst, last);
+            Field<TextBox>(ui, "TxtOutputPath").Text = "existing-output";
+            RunOutput(ui, () => Call(ui, "OutputFileDoWork", DiscList(copyFirst, last)));
+            Assert(File.ReadAllText(list) == "keep list" && File.ReadAllText(sentinel) == "keep payload" &&
+                Directory.GetFiles(Path.GetDirectoryName(sentinel)).Length == 1,
+                "Mixed output neither overwrites existing protected lists nor adds files to the protected directory");
+            if (interactive)
+            {
+                Field<TextBox>(ui, "TxtOutputPath").Text = "protected-only";
+                ExpectMessage(() => Call(ui, "OutputFileDoWork", DiscList(last)));
+                ExpectMessage(() => Call(ui, "LstDiscsItemOutputFileList_Click", Tagged(DiscList(last)), EventArgs.Empty));
+                Assert(!Field<BackgroundWorker>(ui, "DiscWorker").IsBusy && !Directory.Exists("protected-only"),
+                    "Protected-only requests explain why nothing is output and create no files");
+                Field<ListBox>(ui, "LstDiscs").SelectedItem = last;
+                Call(ui, "LstDiscs_MouseDown", null, new MouseEventArgs(MouseButtons.Right, 1, 1, 1, 0));
+                ContextMenuStrip menu = Field<ContextMenuStrip>(ui, "DiscHelperMenuStrip");
+                Assert(!menu.Items.Cast<ToolStripItem>().Single(item => item.Text == "输出选中光盘").Enabled &&
+                    !menu.Items.Cast<ToolStripItem>().Single(item => item.Text == "输出选中光盘文件列表").Enabled,
+                    "Protected-only selection disables both output menu commands");
+                menu.Close();
+            }
+        }
+        using (MainUI ui = new MainUI())
+        {
+            // A minimal container is sufficient for testing the playback package writer.
+            byte[] bytes = new byte[32];
+            bytes[3] = 8;
+            System.Text.Encoding.ASCII.GetBytes("moov").CopyTo(bytes, 4);
+            bytes[11] = 24;
+            System.Text.Encoding.ASCII.GetBytes("mdat").CopyTo(bytes, 12);
+            File.WriteAllBytes("header-source.mp4", bytes);
+            string source = Path.GetFullPath("header-source.mp4");
+            object first = NewDisc("Header_First", Segment(source, "header-source.mp4.Segment_1_of_2", 0, 16, 700));
+            object last = NewDisc("Header_Last", Segment(source, "header-source.mp4.Segment_2_of_2", 16, 16, 700));
+            ConfigureOutput(ui, first, last);
+            Field<CheckBox>(ui, "CBoxGenMp4Headers").Checked = true;
+            Field<TextBox>(ui, "TxtOutputPath").Text = "header-output";
+            RunOutput(ui, () => Call(ui, "OutputFileDoWork", DiscList(first, last)));
+            Assert(File.Exists(Path.Combine("header-output", "Header_First", "header-source.mp4.dhmp4.header")) &&
+                File.Exists(Path.Combine("header-output", "Header_First", "header-source.mp4.dhmp4.xml")) &&
+                !Directory.Exists(Path.Combine("header-output", "Header_Last")) &&
+                !File.Exists(Path.Combine("header-output", "Header_Last.txt")),
+                "Playback headers and metadata are written only to unprotected discs");
+            string metadata = File.ReadAllText(Path.Combine("header-output", "Header_First", "header-source.mp4.dhmp4.xml"));
+            Assert(metadata.Contains("header-source.mp4.Segment_2_of_2"),
+                "Playback metadata retains the complete segment description while skipping protected output");
+        }
+    }
+
+    private static void CheckAdvancedFileProtection()
+    {
+        using (MainUI ui = new MainUI())
+        {
+            string generator = Assembly.GetExecutingAssembly().Location;
+            FileItem head = new FileItem
+            {
+                Name = "advanced.bin", DestName = "advanced.bin.Segment_1_of_2", Size = 4, StartPos = 0,
+                CommandExe = generator, Command = "advanced", FileId = 900, isFirstCommand = true
+            };
+            FileItem tail = new FileItem
+            {
+                Name = "advanced.bin", DestName = "advanced.bin.Segment_2_of_2", Size = 4, StartPos = 4,
+                CommandExe = generator, Command = "advanced", FileId = 900
+            };
+            object first = NewDisc("Advanced_First", head);
+            object last = NewDisc("Advanced_Last", tail);
+            object unrelated = NewDisc("Advanced_Unrelated", new FileItem
+            {
+                Name = "other.bin", DestName = "other.bin", Size = 8,
+                CommandExe = generator, Command = "advanced", FileId = 901, isFirstCommand = true
+            });
+            ConfigureOutput(ui, first, unrelated, last);
+            MethodInfo check = typeof(MainUI).GetMethod("GetProtectedComplexFileOutputError", BindingFlags.Static | BindingFlags.NonPublic);
+            string error = (string)check.Invoke(null, new[] { DiscList(first), last });
+            Assert(error != null && error.Contains("Advanced_First") && error.Contains("Advanced_Last") &&
+                error.Contains(head.DestName) && error.Contains("高级文件"),
+                "Shared advanced files identify the requested disc, protected disc and file in the error");
+            Assert(check.Invoke(null, new[] { DiscList(unrelated), last }) == null,
+                "Independent advanced files using the same generator are allowed");
+            Assert(check.Invoke(null, new object[] { DiscList(first, last), null }) == null,
+                "Disabling protection permits advanced files spanning the last disc");
+            head.isFirstCommand = false;
+            tail.isFirstCommand = true;
+            Assert(check.Invoke(null, new[] { DiscList(first), last }) != null,
+                "Advanced dependency rejection also works when the first command belongs to the protected disc");
+            head.isFirstCommand = true;
+            tail.isFirstCommand = false;
+
+            Field<TextBox>(ui, "TxtOutputPath").Text = "blocked-worker-output";
+            var args = new System.Collections.Generic.Dictionary<string, object>
+            {
+                { "Disc", DiscList(first, last) }, { "isMove", false }, { "GenPar", false },
+                { "MaxRedundancySize", 0L }, { "OutputPath", "blocked-worker-output" },
+                { "ParExePath", generator }, { "ParArgument", "" }, { "Buffer", 1024L },
+                { "GenerateMp4Headers", true }, { "AllDiscs", DiscList(first, unrelated, last) },
+                { "ProtectedLastDisc", last }
+            };
+            bool rejected = false;
+            try { Call(ui, "DiscWorker_DoWork", new BackgroundWorker(), new DoWorkEventArgs(args)); }
+            catch (TargetInvocationException ex)
+            {
+                rejected = ex.InnerException is InvalidOperationException && ex.InnerException.Message.Contains(head.DestName);
+            }
+            Assert(rejected && !Directory.Exists("blocked-worker-output"),
+                "Worker rejects shared advanced files before creating output directories");
+            args["Disc"] = DiscList(last);
+            args["OutputPath"] = "protected-worker-only";
+            Call(ui, "DiscWorker_DoWork", new BackgroundWorker(), new DoWorkEventArgs(args));
+            Assert(!Directory.Exists("protected-worker-only"), "Worker also excludes a protected-only request");
+
+            if (interactive)
+            {
+                foreach (string entryPoint in new[] { "BtnOutputFile_Click", "LstDiscsItemOutput_Click", "OutputFileDoWork" })
+                {
+                    string output = "blocked-" + entryPoint;
+                    Field<TextBox>(ui, "TxtOutputPath").Text = output;
+                    ExpectMessage(() =>
+                    {
+                        if (entryPoint == "BtnOutputFile_Click") Call(ui, entryPoint, null, EventArgs.Empty);
+                        else if (entryPoint == "LstDiscsItemOutput_Click") Call(ui, entryPoint, Tagged(DiscList(first)), EventArgs.Empty);
+                        else Call(ui, entryPoint, DiscList(first, last));
+                    });
+                    Assert(!Field<BackgroundWorker>(ui, "DiscWorker").IsBusy && !Directory.Exists(output),
+                        entryPoint + " rejects the entire request before writing lists or payloads");
+                }
+                string log = Field<RichTextBox>(ui, "TxtCMDOutput").Text;
+                Assert(log.Contains("Advanced_First") && log.Contains("Advanced_Last") && log.Contains(head.DestName),
+                    "The advanced dependency explanation is also retained in the output log");
+            }
+            else Console.WriteLine("SKIP modal advanced dependency checks. Use --interactive on a Windows desktop.");
+
+            Field<TextBox>(ui, "TxtOutputPath").Text = "independent-advanced";
+            RunOutput(ui, () => Call(ui, "OutputFileDoWork", DiscList(unrelated)));
+            Assert(File.ReadAllBytes(Path.Combine("independent-advanced", "Advanced_Unrelated", "other.bin"))
+                .SequenceEqual(Enumerable.Range(1, 8).Select(value => (byte)value)) &&
+                !Directory.Exists(Path.Combine("independent-advanced", "Advanced_Last")),
+                "An independent advanced file is generated successfully while protection stays enabled");
+            Field<CheckBox>(ui, "CBoxSkipLastDisc").Checked = false;
+            Field<TextBox>(ui, "TxtOutputPath").Text = "advanced-unprotected";
+            RunOutput(ui, () => Call(ui, "OutputFileDoWork", DiscList(first, last)));
+            Assert(File.ReadAllBytes(Path.Combine("advanced-unprotected", "Advanced_First", head.DestName))
+                .SequenceEqual(new byte[] { 1, 2, 3, 4 }) &&
+                File.ReadAllBytes(Path.Combine("advanced-unprotected", "Advanced_Last", tail.DestName))
+                .SequenceEqual(new byte[] { 5, 6, 7, 8 }) &&
+                File.Exists(Path.Combine("advanced-unprotected", "Advanced_Last.txt")),
+                "Disabling protection restores complete advanced output and the last disc list");
+        }
+    }
+
+    private static void ConfigureOutput(MainUI ui, params object[] discs)
+    {
+        Field<ListBox>(ui, "LstFiles").Items.Clear();
+        Field<ListBox>(ui, "LstDiscs").Items.Clear();
+        Field<ListBox>(ui, "LstDiscs").Items.AddRange(discs);
+        Set(ui, "LastAllDiscItems", DiscList(discs));
+        Field<CheckBox>(ui, "CBoxSkipLastDisc").Checked = true;
+        Field<CheckBox>(ui, "CBoxGenFileList").Checked = true;
+        Field<CheckBox>(ui, "CBoxGenPar").Checked = false;
+        Field<CheckBox>(ui, "CBoxMoveFile").Checked = false;
+        Field<CheckBox>(ui, "CBoxGenMp4Headers").Checked = false;
+    }
+
+    private static void RunOutput(MainUI ui, Action start)
+    {
+        IntPtr windowHandle = ui.Handle;
+        IntPtr logHandle = Field<RichTextBox>(ui, "TxtCMDOutput").Handle;
+        BackgroundWorker worker = Field<BackgroundWorker>(ui, "DiscWorker");
+        Exception error = null;
+        RunWorkerCompletedEventHandler completed = (sender, args) => error = args.Error;
+        worker.RunWorkerCompleted += completed;
+        try
+        {
+            start();
+            Assert(!Field<CheckBox>(ui, "CBoxSkipLastDisc").Enabled, "Protection option is fixed during background output");
+            Stopwatch watch = Stopwatch.StartNew();
+            while (worker.IsBusy && watch.ElapsedMilliseconds < 15000)
+            {
+                Application.DoEvents();
+                Thread.Sleep(10);
+            }
+            Application.DoEvents();
+            if (error != null) throw new Exception("Output worker failed", error);
+            Assert(!worker.IsBusy, "Output worker completes");
+        }
+        finally { worker.RunWorkerCompleted -= completed; }
     }
 
     private static object NewDisc(string name, params FileItem[] files)
