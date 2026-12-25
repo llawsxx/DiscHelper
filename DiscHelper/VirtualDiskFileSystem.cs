@@ -137,6 +137,12 @@ namespace DiscHelper
             // Let WinFsp apply directory wildcard filtering before callbacks.
             host.PassQueryDirectoryPattern = false;
             host.FlushAndPurgeOnCleanup = true;
+            if (!_readOnlyView)
+            {
+                // Backend files may be deleted directly through the real disk.
+                host.FileInfoTimeout = 0;
+                host.DirInfoTimeout = 0;
+            }
             return STATUS_SUCCESS;
         }
 
@@ -416,22 +422,24 @@ namespace DiscHelper
             DirectoryContext directoryContext = context as DirectoryContext;
             if (directoryContext == null)
             {
+                PruneMissingBackendChildren(node);
                 IEnumerable<Node> children = node.Children.Values.OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase);
                 if (!string.IsNullOrEmpty(marker))
                     children = children.Where(item => StringComparer.OrdinalIgnoreCase.Compare(item.Name, marker) > 0);
                 directoryContext = new DirectoryContext(children.ToList());
                 context = directoryContext;
             }
-            if (directoryContext.Index >= directoryContext.Children.Count)
+            while (directoryContext.Index < directoryContext.Children.Count)
             {
-                fileName = null;
-                fileInfo = new FileInfo();
-                return false;
+                Node entry = directoryContext.Children[directoryContext.Index++];
+                if (!IsNodeAvailable(entry)) continue;
+                fileName = entry.Name;
+                FillInfo(entry, out fileInfo);
+                return true;
             }
-            Node entry = directoryContext.Children[directoryContext.Index++];
-            fileName = entry.Name;
-            FillInfo(entry, out fileInfo);
-            return true;
+            fileName = null;
+            fileInfo = new FileInfo();
+            return false;
         }
 
         public override int SetFileSize(object fileNode, object fileDesc, ulong newSize, bool setAllocationSize, out FileInfo fileInfo)
@@ -519,6 +527,7 @@ namespace DiscHelper
         {
             Node node = (Node)fileNode;
             if (node == null || node == _root) return STATUS_ACCESS_DENIED;
+            if (node.IsDirectory) PruneMissingBackendChildren(node);
             return node.IsDirectory && node.Children.Count > 0 ? STATUS_DIRECTORY_NOT_EMPTY : STATUS_SUCCESS;
         }
 
@@ -537,8 +546,8 @@ namespace DiscHelper
             Node parent = Find(ParentPath(relative));
             if (node == null || node == _root || parent == null || !parent.IsDirectory) return STATUS_OBJECT_PATH_NOT_FOUND;
             string newName = Path.GetFileName(relative);
-            Node existing;
-            if (parent.Children.TryGetValue(newName, out existing))
+            Node existing = Find(relative);
+            if (existing != null)
             {
                 if (!replaceIfExists) return STATUS_OBJECT_NAME_COLLISION;
                 int deleteStatus = CanDelete(existing, null, null);
@@ -792,10 +801,44 @@ namespace DiscHelper
             foreach (string part in Normalize(path).Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 Node next;
-                if (!node.Children.TryGetValue(part, out next)) return null;
+                if (!node.Children.TryGetValue(part, out next) || !IsNodeAvailable(next)) return null;
                 node = next;
             }
             return node;
+        }
+
+        private void PruneMissingBackendChildren(Node parent)
+        {
+            // Availability checks may remove entries from the dictionary.
+            foreach (Node child in parent.Children.Values.ToList()) IsNodeAvailable(child);
+        }
+
+        private bool IsNodeAvailable(Node node)
+        {
+            // Source mappings and their virtual directories keep their assigned names.
+            if (node.IsMapping || string.IsNullOrEmpty(node.BackendPath)) return true;
+            try
+            {
+                File.GetAttributes(node.BackendPath);
+                return true;
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+            // An inaccessible backend is not evidence that the entry was deleted.
+            catch (UnauthorizedAccessException) { return true; }
+            catch (IOException) { return true; }
+
+            if (node.IsDirectory)
+            {
+                PruneMissingBackendChildren(node);
+                // A persisted disc folder may also contain virtual source mappings.
+                if (node.Children.Count > 0) return true;
+            }
+            Node current;
+            if (node.Parent != null && node.Parent.Children.TryGetValue(node.Name, out current) &&
+                ReferenceEquals(current, node))
+                node.Parent.Children.Remove(node.Name);
+            return false;
         }
 
         private static string CanonicalPath(Node node)
